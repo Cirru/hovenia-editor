@@ -39,7 +39,7 @@ jobs:
       uses: calcit-lang/setup-calcit@ca701be5a471759e442aa053cd100720bbe1f09f # v1.5.0
       with:
         tools: calcit,caps
-        caps-version: "0.1.1"
+        caps-version: "0.1.2"
 
     - name: Resolve immutable dependencies
       run: |
@@ -51,7 +51,7 @@ jobs:
     - name: Validate Calcit upgrade
       run: |
         set -euo pipefail
-        test "$(calcit --version)" = "0.44.0"
+        test "$(calcit --version)" = "0.53.0"
         test -f calcit.cirru
         test -f deps.cirru
         test ! -e compact.cirru
