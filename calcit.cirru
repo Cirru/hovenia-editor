@@ -73,8 +73,8 @@
                   Map String Dynamic
                 graph $ analyze-deps files
                 deps $ .unwrap $ get graph ([] |app.demo |main)
-              assert= true $ includes? deps $ [] |app.demo |helper :file
-              assert= true $ includes? deps $ [] |lib.core |external :def
+              assert= true $ includes? deps $ decode-map-as ([] |app.demo |helper :file) (Tuple String String Tag)
+              assert= true $ includes? deps $ decode-map-as ([] |lib.core |external :def) (Tuple String String Tag)
               assert=
                 Some $ [] |app.demo :defs |helper
                 lookup-target-def |helper files ([] |app.demo :defs |main) |app
@@ -589,9 +589,8 @@
           :code $ quote $ defcomp comp-command (states store on-close)
             let
                 cursor $ decode-map-as
-                    get states :cursor
-                    , .unwrap-or $ []
-                  List Dynamic
+                  .unwrap-or (get states :cursor) ([])
+                  List respo.schema/CoordKey
                 state $ decode-map-as
                     get states :data
                     , .unwrap-or $ {} $ :content |
@@ -644,19 +643,23 @@
                           Fn app.schema/Op $ -> Unit
                           -> Unit
                         cond
-                            = 13 $
-                              app.schema/event-field e :keycode
-                              , .unwrap-or 0
+                            = 13 $ decode-map-as
+                                app.schema/event-field e :keycode
+                                , .unwrap-or 0
+                              , 'Number
                             let
                                 code $ decode-map-as
                                   .unwrap-or
                                     nth (parse-cirru-list content) 0
                                     , |
                                   , 'Dynamic
-                              if (list? code) (run-command code store d!)
-                                d! $ app.schema/Op :warn $ str "|invalid command:" code
+                              match
+                                try-decode-map-as code $ List Dynamic
+                                (:ok parsed) (run-command parsed store d!)
+                                (:err _)
+                                  d! $ app.schema/Op :warn $ str "|invalid command:" code
                               on-close d!
-                          (= |Escape ((app.schema/event-field e :key) .unwrap-or |))
+                          (= |Escape (decode-map-as ((app.schema/event-field e :key) .unwrap-or |) 'String))
                             on-close d!
                           true nil
                         , &unit
@@ -674,23 +677,25 @@
                                 nth (parse-cirru-list content) 0
                                 , |
                               , 'Dynamic
-                          if (list? code) (run-command code store d!)
-                            d! $ app.schema/Op :warn $ str "|invalid command:" code
+                          match
+                            try-decode-map-as code $ List Dynamic
+                            (:ok parsed) (run-command parsed store d!)
+                            (:err _)
+                              d! $ app.schema/Op :warn $ str "|invalid command:" code
                           on-close d!
                         , &unit
                     space-x 16
-                    if (list? def-path)
-                      list->
-                        {} $ :style $ {} (:line-height |20px)
-                        -> def-path $ map-indexed $ fn (idx piece)
-                          [] idx $ span $ {} (:class-name css-path-tag)
-                            :inner-text $ str piece
-                            :on-click $ fn (e d!)
-                              hint-fn $ Fn respo.schema/RespoEvent
-                                Fn app.schema/Op $ -> Unit
-                                -> Unit
-                              set-box-text! (str piece) d!
-                              , &unit
+                    list->
+                      {} $ :style $ {} (:line-height |20px)
+                      -> def-path $ map-indexed $ fn (idx piece)
+                        [] idx $ span $ {} (:class-name css-path-tag)
+                          :inner-text $ str piece
+                          :on-click $ fn (e d!)
+                            hint-fn $ Fn respo.schema/RespoEvent
+                              Fn app.schema/Op $ -> Unit
+                              -> Unit
+                            set-box-text! (str piece) d!
+                            , &unit
                   space-y 8
                   comp-command-tips $ fn (v d!)
                     hint-fn $ Fn String
@@ -1438,12 +1443,15 @@
                     app.schema/event-field e :key
                     , .unwrap-or |
                   , 'String
-                meta? $ decode-map-as
-                  or
+                meta? $ or
+                  decode-map-as
                       app.schema/event-field e :meta?
                       , .unwrap-or false
-                    (app.schema/event-field e :ctrl?) .unwrap-or false
-                  , 'Bool
+                    , 'Bool
+                  decode-map-as
+                      app.schema/event-field e :ctrl?
+                      , .unwrap-or false
+                    , 'Bool
                 shift? $ decode-map-as
                     app.schema/event-field e :shift?
                     , .unwrap-or false
@@ -1489,7 +1497,7 @@
                       .unwrap $ first def-path
                       , 'String
                     , :ns
-                true $ ;nil js/console.log "|unknown event:" e
+                true $ do (js/console.log "|unknown event:" e) &unit
             , &unit
           :examples $ []
           :schema $ quote $ Fn (List Number) (List schema/DefinitionPathPart) (Map Tag Dynamic)
@@ -1507,12 +1515,15 @@
                     app.schema/event-field e :key-code
                     , .unwrap-or 0
                   , 'Number
-                meta? $ decode-map-as
-                  or
+                meta? $ or
+                  decode-map-as
                       app.schema/event-field e :meta?
                       , .unwrap-or false
-                    (app.schema/event-field e :ctrl?) .unwrap-or false
-                  , 'Bool
+                    , 'Bool
+                  decode-map-as
+                      app.schema/event-field e :ctrl?
+                      , .unwrap-or false
+                    , 'Bool
                 shift? $ decode-map-as
                     app.schema/event-field e :shift?
                     , .unwrap-or false
@@ -1558,7 +1569,7 @@
                 (and (= 1 (count key)) (not meta?))
                   d! $ app.schema/Op :call-cirru-edit $ app.schema/update-token-op focus
                     str token $ char-keymap key
-                true $ ;nil js/console.warn "|unknown event:" e
+                true $ do (js/console.warn "|unknown event:" e) &unit
             , &unit
           :examples $ []
           :schema $ quote $ Fn (List Number) (List schema/DefinitionPathPart) String (Map Tag Dynamic)
@@ -2284,7 +2295,7 @@
             let
                 cursor $ decode-map-as
                   .unwrap-or (get states :cursor) ([])
-                  List Dynamic
+                  List respo.schema/CoordKey
                 state $ decode-map-as
                   .unwrap-or (get states :data)
                     {} (:ns nil) (:query |) (:select-idx 0)
@@ -2352,9 +2363,8 @@
           :code $ quote $ defcomp comp-navbar (store states)
             let
                 cursor $ decode-map-as
-                    get states :cursor
-                    , .unwrap-or $ []
-                  List Dynamic
+                  .unwrap-or (get states :cursor) ([])
+                  List respo.schema/CoordKey
                 state $ decode-map-as
                     get states :data
                     , .unwrap-or $ {} $ :menu? true
@@ -2379,9 +2389,8 @@
                     get store :router
                     , .unwrap-or $ {}
                   Map Tag Dynamic
-                warning $ match (get store :warning)
-                  (:some value)
-                    if (nil? value) | $ decode-map-as value 'String
+                warning $ match (app.schema/event-field store :warning)
+                  (:some value) (decode-map-as value 'String)
                   (:none) |
               div ({})
                 div
@@ -2433,8 +2442,10 @@
                         .show command-plugin d!
                         , &unit
                 if
-                    get state :menu?
-                    , .unwrap-or false
+                  decode-map-as
+                      get state :menu?
+                      , .unwrap-or false
+                    , 'Bool
                   Some $ let
                       menu $ >> states :menu
                       files $ decode-map-as
@@ -2466,12 +2477,13 @@
                   , None
                 if
                   and
-                    = :editor $
+                    &= :editor $
                       get router :name
                       , .unwrap-or :editor
-                    not $
-                      get state :menu?
-                      , .unwrap-or false
+                    not $ decode-map-as
+                        get state :menu?
+                        , .unwrap-or false
+                      , 'Bool
                   Some $ comp-stack
                     decode-map-as
                         get editor :stack
@@ -2483,8 +2495,10 @@
                       , 'Number
                   , None
                 if
-                    get editor :picker-mode?
-                    , .unwrap-or false
+                  decode-map-as
+                      get editor :picker-mode?
+                      , .unwrap-or false
+                    , 'Bool
                   Some $ comp-picker-mode
                   , None
                 comp-key-event $ fn (e d!)
@@ -2494,18 +2508,30 @@
                   cond
                       and
                         or
-                            app.schema/event-field e :meta?
-                            , .unwrap-or false
-                          (app.schema/event-field e :ctrl?) .unwrap-or false
-                        = |p $
-                          app.schema/event-field e :key
-                          , .unwrap-or |
+                          decode-map-as
+                              app.schema/event-field e :meta?
+                              , .unwrap-or false
+                            , 'Bool
+                          decode-map-as
+                              app.schema/event-field e :ctrl?
+                              , .unwrap-or false
+                            , 'Bool
+                        = |p $ decode-map-as
+                            app.schema/event-field e :key
+                            , .unwrap-or |
+                          , 'String
                       if
-                          app.schema/event-field e :shift?
-                          , .unwrap-or false
+                        decode-map-as
+                            app.schema/event-field e :shift?
+                            , .unwrap-or false
+                          , 'Bool
                         .show command-plugin d!
-                        d! $ :: :states cursor $ update state :menu? not
-                    (and (or ((app.schema/event-field e :meta?) .unwrap-or false) ((app.schema/event-field e :ctrl?) .unwrap-or false)) (= |s ((app.schema/event-field e :key) .unwrap-or |)))
+                        d! $ :: :states cursor $ assoc state :menu?
+                          not $ decode-map-as
+                              get state :menu?
+                              , .unwrap-or false
+                            , 'Bool
+                    (and (or (decode-map-as ((app.schema/event-field e :meta?) .unwrap-or false) 'Bool) (decode-map-as ((app.schema/event-field e :ctrl?) .unwrap-or false) 'Bool)) (= |s (decode-map-as ((app.schema/event-field e :key) .unwrap-or |) 'String)))
                       on-save
                         decode-map-as
                             get store :files
@@ -2533,9 +2559,10 @@
               <> "|Picker Mode"
               comp-key-event $ fn (e d!)
                 if
-                  = |Escape $
-                    app.schema/event-field e :key
-                    , .unwrap-or |
+                  = |Escape $ decode-map-as
+                      app.schema/event-field e :key
+                      , .unwrap-or |
+                    , 'String
                   d! $ app.schema/Op :picker-mode false
                   , &unit
           :examples $ []
@@ -2580,7 +2607,7 @@
                               {} (:font-size 10)
                                 :color $ hsl 0 0 70
           :examples $ []
-          :schema $ quote $ Fn (List Dynamic) (Map Tag Dynamic)
+          :schema $ quote $ Fn (List respo.schema/CoordKey) (Map Tag Dynamic)
             List $ List schema/DefinitionPathPart
             , Number
               Fn
@@ -2743,8 +2770,10 @@
                             {} (:cursor :pointer) (:padding "|4px 8px") (:border-radius |6px)
                             , selected-style
                         match
-                            nth frame 1
-                            , .unwrap-or :unknown
+                          decode-map-as
+                              nth frame 1
+                              , .unwrap-or :unknown
+                            , 'Tag
                           :ns $ <> $ str
                               nth frame 0
                               , .unwrap-or |
@@ -2769,12 +2798,18 @@
                 comp-key-event $ fn (e d!)
                   let
                       meta? $ or
-                          app.schema/event-field e :meta?
-                          , .unwrap-or false
-                        (app.schema/event-field e :ctrl?) .unwrap-or false
-                      key $
-                        app.schema/event-field e :key
-                        , .unwrap-or |
+                        decode-map-as
+                            app.schema/event-field e :meta?
+                            , .unwrap-or false
+                          , 'Bool
+                        decode-map-as
+                            app.schema/event-field e :ctrl?
+                            , .unwrap-or false
+                          , 'Bool
+                      key $ decode-map-as
+                          app.schema/event-field e :key
+                          , .unwrap-or |
+                        , 'String
                     cond
                         and meta? $ = |k key
                         d! $ app.schema/Op :pointer-shrink pointer
@@ -2898,13 +2933,13 @@
                   get router :name
                   , .unwrap-or :editor
                 :editor $ let
-                    def-path $ either
-                      .unwrap-or
-                        app.schema/path-value editor $ [] :stack $ decode-map-as
-                          .unwrap-or (get editor :pointer) 0
-                          , 'Number
-                        []
-                      []
+                    def-path $ let
+                        value $ .unwrap-or
+                          app.schema/path-value editor $ [] :stack $ decode-map-as
+                            .unwrap-or (get editor :pointer) 0
+                            , 'Number
+                          []
+                      if (nil? value) ([]) value
                     definition-path $ decode-map-as def-path $ List app.schema/DefinitionPathPart
                     selected-entry $ if (empty? definition-path) None $ definition-at files definition-path
                   match selected-entry
@@ -2953,7 +2988,7 @@
                   :position $ [] 1 1
                   :style $ {} (:fill |red) (:font-size 14) (:font-family |Hind)
           :examples $ []
-          :schema $ quote $ Fn (Map Tag Dynamic) (-> phlox.schema/PhloxElement) (:features :state)
+          :schema $ quote $ Fn (Map Tag Dynamic) (-> phlox.schema/PhloxElement) (:features :state) (:open :decode)
         'comp-hint $ %{} 'CodeEntry (:doc |)
           :code $ quote $ defn comp-hint (states focus target)
             let
@@ -3031,7 +3066,7 @@
           :examples $ []
           :schema $ quote $ Fn
             Fn schema/Op (-> Unit) (:features :io :state)
-            , Bool (-> Dynamic) (:features :io :js-ffi :state)
+            , Bool (-> Dynamic) (:features :io :js-ffi :state) (:open :decode)
         'snapshot-key $ %{} 'CodeEntry
           :doc "|Current snapshots key files and definitions by symbol, older ones by string. The editor addresses them by string."
           :code $ quote $ defn snapshot-key (key)
@@ -3039,7 +3074,7 @@
                 text $ str key
               if (starts-with? text |') (slice text 1) text
           :examples $ []
-          :schema $ quote $ Fn Key (-> String) (:generics Key)
+          :schema $ quote $ Fn Key (-> String) (:generics Key) (:open :decode)
         'transform-cirru-quoted $ %{} 'CodeEntry (:doc |)
           :code $ quote $ defn transform-cirru-quoted (snapshot)
             let
@@ -3066,6 +3101,7 @@
           :examples $ []
           :schema $ quote $ Fn (Map Tag Dynamic)
             -> $ Map Tag Dynamic
+            :open :decode
           :tests $ [] $ %{} 'TestEntry (:name |preserves-snapshot-metadata-and-map-values)
             :code $ quote $ let
                 input $ decode-map-as
@@ -3147,7 +3183,7 @@
               raise "|Expected one application operation Enum"
             , &unit
           :examples $ []
-          :schema $ quote $ Fn Operation (-> Unit) (:generics Operation) (:features :io :state)
+          :schema $ quote $ Fn Operation (-> Unit) (:generics Operation) (:features :io :state) (:open :decode)
           :tests $ [] $ %{} 'TestEntry (:name |single-operation-navigation-and-mixed-state)
             :code $ quote $ let
                 before @*store
@@ -3200,7 +3236,7 @@
           :schema $ quote $ Fn (-> respo.dom/DomElement) (:features :js-ffi)
         'reload! $ %{} 'CodeEntry (:doc |)
           :code $ quote $ defn reload! ()
-            if (nil? build-errors)
+            if (js-nullish? build-errors)
               do (clear-phlox-caches!) (respo/clear-cache!) (remove-watch! *store :change)
                 add-watch! *store :change $ fn (store prev) (render-app!)
                 render-app!
@@ -3386,6 +3422,7 @@
           :examples $ []
           :schema $ quote $ Fn (Map Tag Dynamic) (Map Tag Dynamic)
             -> $ Map Tag Dynamic
+            :open :decode
         'build-patch $ %{} 'CodeEntry (:doc |)
           :code $ quote $ defn build-patch (files saved-files)
             let
@@ -3396,7 +3433,7 @@
                       (:none) (MapEntryDecision :drop)
                       (:some previous)
                         if
-                          =
+                          &=
                             -> (schema/entry-fields file) (dissoc :ns) (dissoc :defs)
                             -> (schema/entry-fields previous) (dissoc :ns) (dissoc :defs)
                           MapEntryDecision :drop
@@ -3419,7 +3456,7 @@
                     match (get saved-files name)
                       (:none) (MapEntryDecision :drop)
                       (:some previous)
-                        if (= file previous) (MapEntryDecision :drop)
+                        if (&= file previous) (MapEntryDecision :drop)
                           let
                               fields $ schema/entry-fields file
                               old-fields $ schema/entry-fields previous
@@ -3438,14 +3475,14 @@
                                 match (get old-defs def-name)
                                   (:none) (MapEntryDecision :drop)
                                   (:some old-entry)
-                                    if (= entry old-entry) (MapEntryDecision :drop)
+                                    if (&= entry old-entry) (MapEntryDecision :drop)
                                       MapEntryDecision :keep def-name $ serialize-entry entry
                             MapEntryDecision :keep name $ let
                                 base $ {}
                                   :added-defs $ serialize-defs added-defs
                                   :removed-defs $ difference (keys old-defs) (keys defs)
                                   :changed-defs changed-defs
-                              if (= ns-entry old-ns) base $ assoc base :ns $ serialize-entry ns-entry
+                              if (&= ns-entry old-ns) base $ assoc base :ns $ serialize-entry ns-entry
               {} (:added added) (:removed removed) (:changed changed)
           :examples $ []
           :schema $ quote $ Fn (Map String Dynamic) (Map String Dynamic)
@@ -3462,19 +3499,26 @@
                   Map String Dynamic
                 path $ [] |app.keep :defs |main
                 original $ .unwrap $ schema/definition-at before path
-                changed $ &struct:assoc original :code $ :: 'quote ([] |def |main ||new)
+                changed $ if (struct? original)
+                  &struct:assoc original :code $ :: 'quote $ [] |def |main ||new
+                  raise "|Expected Snapshot Struct"
                 base1 $ schema/assoc-definition before path changed
                 base2 $ schema/assoc-definition base1 ([] |app.keep :defs |added) (schema/rename-entry changed |added)
                 base3 $ schema/dissoc-definition base2 $ [] |app.keep :defs |gone
                 ns-entry $ .unwrap $ schema/definition-at base3 ([] |app.keep :ns)
-                base4 $ schema/assoc-definition base3 ([] |app.keep :ns) (&struct:assoc ns-entry :doc "|changed namespace doc")
+                base4 $ schema/assoc-definition base3 ([] |app.keep :ns)
+                  if (struct? ns-entry) (&struct:assoc ns-entry :doc "|changed namespace doc") (raise "|Expected Snapshot Struct")
                 meta $ .unwrap $ get base4 |app.meta
-                new-file $ &struct:assoc meta :ns $ schema/rename-entry
-                  .unwrap $ schema/definition-at base4 $ [] |app.meta :ns
-                  , |app.new
-                after $ -> base4 (dissoc |app.removed)
-                  assoc |app.meta $ &struct:assoc meta :extra |new-meta
-                  assoc |app.new new-file
+                new-file $ if (struct? meta)
+                  &struct:assoc meta :ns $ schema/rename-entry
+                    .unwrap $ schema/definition-at base4 $ [] |app.meta :ns
+                    , |app.new
+                  raise "|Expected Snapshot Struct"
+                after $ decode-map-as
+                  -> base4 (dissoc |app.removed)
+                    assoc |app.meta $ if (struct? meta) (&struct:assoc meta :extra |new-meta) (raise "|Expected Snapshot Struct")
+                    assoc |app.new new-file
+                  Map String Dynamic
                 patch $ build-patch after before
                 wire $ decode-map-as
                   parse-cirru-edn $ format-cirru-edn patch
@@ -3689,6 +3733,7 @@
           :examples $ []
           :schema $ quote $ Fn Dynamic (List DefinitionPathPart) Dynamic
             -> $ Map Dynamic Dynamic
+            :open :decode
         'code-at-focus $ %{} 'CodeEntry (:doc |)
           :code $ quote $ defn code-at-focus (node focus)
             match (first focus)
@@ -3746,6 +3791,7 @@
           :examples $ []
           :schema $ quote $ Fn Dynamic (List DefinitionPathPart)
             -> $ Option Dynamic
+            :open :decode
         'dissoc-definition $ %{} 'CodeEntry (:doc |)
           :code $ quote $ defn dissoc-definition (files path)
             let
@@ -3776,6 +3822,7 @@
           :examples $ []
           :schema $ quote $ Fn Dynamic (List DefinitionPathPart)
             -> $ Map Dynamic Dynamic
+            :open :decode
         'entry-fields $ %{} 'CodeEntry
           :doc "|只在原生/JS Snapshot 数据入口检查实际 Struct，再以开放字段 Map 读取；不是伪装成完整 CodeEntry/FileEntry 的断言。"
           :code $ quote $ defn entry-fields (entry)
@@ -3784,6 +3831,7 @@
           :schema $ quote $ Fn Entry
             -> $ Map Tag Dynamic
             :generics Entry
+            :open :decode
         'entry-tree $ %{} 'CodeEntry
           :doc "|读取载入转换后的 quote Enum 树。Struct 字段显式读取，不让 get-in 跨 Struct，也不吞掉缺失或错误的代码载荷。"
           :code $ quote $ defn entry-tree (entry)
@@ -3791,7 +3839,9 @@
                 code $ .unwrap $ get (entry-fields entry) :code
               if (enum? code)
                 if
-                  = 'quote $ .unwrap $ get code 0
+                  = 'quote $ decode-map-as
+                    .unwrap $ get code 0
+                    , 'Symbol
                   decode-map-as
                     .unwrap $ get code 1
                     List calcit.core/CirruNode
@@ -3801,6 +3851,7 @@
           :schema $ quote $ Fn Entry
             -> $ List CirruNode
             :generics Entry
+            :open :decode
         'event-field $ %{} 'CodeEntry
           :doc "|Read one event field as an Option. Respo passes RespoEvent structs, Phlox passes maps, and host fields may be nil."
           :code $ quote $ defn event-field (e field)
@@ -3815,6 +3866,7 @@
           :schema $ quote $ Fn Event Tag
             -> $ Option Dynamic
             :generics Event
+            :open :decode
         'inline $ %{} 'CodeEntry (:doc |)
           :code $ quote $ defmacro inline (path)
             read-file $ str |data/ path
@@ -4008,8 +4060,8 @@
                           .unwrap $ schema/map-field result :tree
                           List calcit.core/CirruNode
                         focus $ decode-map-as
-                          match (schema/map-field result :focus)
-                            (:some value) (or value previous-focus)
+                          match (schema/event-field result :focus)
+                            (:some value) value
                             (:none) previous-focus
                           List Number
                         next-entry $ &struct:assoc entry :code $ :: 'quote tree
@@ -4097,6 +4149,7 @@
           :examples $ []
           :schema $ quote $ Fn (Map Tag Dynamic) (List Number) CirruNode
             -> $ Map Tag Dynamic
+            :open :decode
         'updater $ %{} 'CodeEntry (:doc |)
           :code $ quote $ defn updater (store op)
             match op
@@ -4214,7 +4267,7 @@
               (:ok) (assoc store :warning nil)
               (:add-ns op-data)
                 let
-                    name $ decode-map-as (or op-data |TODO_NS) 'String
+                    name op-data
                     files $ .unwrap-or (get store :files) ({})
                   if (map? files)
                     if (contains? files name)
@@ -4229,15 +4282,13 @@
                   [] (decode-map-as op-data 'String) :ns
               (:add-def op-data)
                 let
-                    names $ decode-map-as
-                      or op-data $ [] |TODO_NS |TODO_DEF
-                      List String
+                    names op-data
                     ns-name $ .unwrap $ get names 0
                     name $ .unwrap $ get names 1
                     path $ decode-map-as ([] ns-name :defs name) (List app.schema/DefinitionPathPart)
                     files $ .unwrap-or (get store :files) ({})
                   if
-                    .some? $ schema/definition-at files $ [] ns-name :ns
+                    .some? $ schema/definition-at files $ decode-map-as ([] ns-name :ns) (List app.schema/DefinitionPathPart)
                     if
                       .some? $ schema/definition-at files path
                       , store $ assoc store :files $ schema/assoc-definition files path
@@ -4245,9 +4296,7 @@
                     , store
               (:rm-def op-data)
                 let
-                    names $ decode-map-as
-                      or op-data $ [] |TODO_NS |TODO_DEF
-                      List String
+                    names op-data
                     path $ decode-map-as
                       []
                         .unwrap $ get names 0
