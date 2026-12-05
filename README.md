@@ -23,7 +23,7 @@ calcit calcit.cirru test --require-match
 
 ### Usage
 
-Install the published dependencies with Calcit and `@calcit/procs` 0.53.0,
+Install the published dependencies with Calcit and `@calcit/procs` 0.60.1,
 Node 24 and Yarn 4.18.0:
 
 ```bash

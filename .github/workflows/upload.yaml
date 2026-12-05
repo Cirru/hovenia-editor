@@ -36,7 +36,7 @@ jobs:
         yarn --version
 
     - name: Set up Calcit and Caps
-      uses: calcit-lang/setup-calcit@ca701be5a471759e442aa053cd100720bbe1f09f # v1.5.0
+      uses: calcit-lang/setup-calcit@aab12ef8046e89eeb59e1b1d78b3b84c5fde903d # v1.5.2
       with:
         tools: calcit,caps
         caps-version: "0.1.2"
@@ -51,7 +51,7 @@ jobs:
     - name: Validate Calcit upgrade
       run: |
         set -euo pipefail
-        test "$(calcit --version)" = "0.53.0"
+        test "$(calcit --version)" = "0.60.1"
         test -f calcit.cirru
         test -f deps.cirru
         test ! -e compact.cirru
