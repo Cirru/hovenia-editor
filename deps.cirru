@@ -1,5 +1,5 @@
 
-{} (:calcit-version |0.60.1)
+{} (:calcit-version |0.61.0)
   :version |0.1.1
   :dependencies $ {} (|Cirru/respo-cirru-editor |0.7.9)
     |Phlox-GL/phlox |0.13.5

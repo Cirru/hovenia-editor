@@ -89,7 +89,7 @@
           :schema $ quote $ Fn (Tuple String String Tag)
             -> $ List String
         'digit-pattern $ %{} 'CodeEntry (:doc |)
-          :code $ quote $ defn digit-pattern () (new js/RegExp |^\d$)
+          :code $ quote $ defn digit-pattern () (calcit.js/new js/RegExp |^\d$)
           :examples $ []
           :schema $ quote $ Fn (-> Dynamic) (:features :js-ffi)
         'flatten $ %{} 'CodeEntry (:doc |)
@@ -1652,7 +1652,7 @@
             :features :js-ffi :state
         'pattern-number $ %{} 'CodeEntry (:doc |)
           :code $ quote $ defn pattern-number ()
-            js-cast (new js/RegExp "|^-?\\d+(\\.\\d+)?$") app.comp.editor/RegexHost
+            js-cast (calcit.js/new js/RegExp "|^-?\\d+(\\.\\d+)?$") app.comp.editor/RegexHost
           :examples $ []
           :schema $ quote $ Fn (-> RegexHost) (:features :js-ffi)
         'pick-leaf-color $ %{} 'CodeEntry (:doc |)
@@ -2200,7 +2200,7 @@
           :code $ quote $ defeffect effect-listen-keyboard () (action el at?)
             let
                 element $ browser/element-host el
-                stored $ aget el |_dirtyEventListener
+                stored $ calcit.js/aget el |_dirtyEventListener
                 handler $ if (js-present? stored) (browser/event-listener-host stored)
                   fn (event)
                     hint-fn $ Fn browser/EventHost (-> Unit) (:features :js-ffi)
@@ -2212,9 +2212,9 @@
                           or (= |p key) (= |s key) (= |d key) (= |i key)
                           or (keyboard :ctrl-key?) (keyboard :meta-key?)
                         event .prevent-default!
-                      browser/element-dispatch-event! element $ browser/event-host $ new js/KeyboardEvent (keyboard :event-type) keyboard
+                      browser/element-dispatch-event! element $ browser/event-host $ calcit.js/new js/KeyboardEvent (keyboard :event-type) keyboard
                     , &unit
-              aset el |_dirtyEventListener handler
+              calcit.js/aset el |_dirtyEventListener handler
               match action
                 :mount $ browser/add-event-listener! |keydown handler
                 :unmount $ browser/remove-event-listener! |keydown handler
@@ -3215,9 +3215,9 @@
           :schema $ quote $ Fn (-> Dynamic) (:features :js-ffi)
         'main! $ %{} 'CodeEntry (:doc |)
           :code $ quote $ defn main! () (; js/console.log PIXI)
-            if dev? $ load-console-formatter!
+            if dev? $ calcit.js/load-console-formatter!
             ->
-              ffi-load-font $ new FontFaceObserver "|Roboto Mono"
+              ffi-load-font $ calcit.js/new FontFaceObserver "|Roboto Mono"
               .?!then $ fn (event) (render-app!)
             add-watch! *store :change $ fn (store prev) (render-app!)
             when mobile? (render-control!) (start-control-loop! 8 on-control-event)
