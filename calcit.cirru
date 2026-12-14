@@ -24,64 +24,53 @@
           :code $ quote $ defn analyze-deps (files)
             let
                 imports $ filter-map-kv files $ fn (ns file)
-                  hint-fn $ Fn String Dynamic $ ->
+                  hint-fn $ Fn String schema/FileEntry $ ->
                     MapEntryDecision String $ Map Tag $ Map String String
-                  let
-                      form $ schema/entry-tree $ .unwrap
-                        get (schema/entry-fields file) :ns
-                    MapEntryDecision :keep ns $ parse-import-dict form
-                initial $ decode-map-as ({})
+                  MapEntryDecision :keep ns $ parse-import-dict $ :code (:ns file)
+                initial $ assert-type ({})
                   Map (List String)
                     List $ Tuple String String Tag
               &map:fold-kv files initial $ fn (all ns file)
                 hint-fn $ Fn
                   Map (List String)
                     List $ Tuple String String Tag
-                  , String Dynamic $ ->
+                  , String schema/FileEntry $ ->
                     Map (List String)
                       List $ Tuple String String Tag
                 let
-                    defs $ decode-map-as
-                      .unwrap-or
-                        get (schema/entry-fields file) :defs
-                        {}
-                      Map String Dynamic
+                    defs $ :defs file
                     ns-imports $ .unwrap $ get imports ns
                   &map:fold-kv defs all $ fn (acc def-name entry)
                     hint-fn $ Fn
                       Map (List String)
                         List $ Tuple String String Tag
-                      , String Dynamic $ ->
+                      , String schema/CodeEntry $ ->
                         Map (List String)
                           List $ Tuple String String Tag
                     let
-                        code $ schema/entry-tree entry
+                        code $ :code entry
                       assoc acc ([] ns def-name)
                         lookup-body-deps (slice code 2) ns-imports ns def-name $ keys defs
           :examples $ []
-          :schema $ quote $ Fn (Map String Dynamic)
+          :schema $ quote $ Fn (Map String schema/FileEntry)
             -> $ Map (List String)
               List $ Tuple String String Tag
           :tests $ [] $ %{} 'TestEntry (:name |loaded-snapshot-dependencies-and-navigation)
             :code $ quote $ let
-                raw $ decode-map-as
-                  parse-cirru-edn "|{} $ :files $ {}\n  |app.demo $ %{} :FileEntry\n    :ns $ %{} :CodeEntry\n      :code $ quote $ ns app.demo $ :require (app.other :as other) (lib.core :refer $ external)\n    :defs $ {}\n      |main $ %{} :CodeEntry\n        :code $ quote $ defn main () (helper) (external)\n      |helper $ %{} :CodeEntry\n        :code $ quote $ defn helper () |ok"
-                  Map Tag Dynamic
-                loaded $ app.fetch/transform-cirru-quoted raw
-                files $ decode-map-as
-                  .unwrap $ get loaded :files
-                  Map String Dynamic
+                loaded $ app.fetch/transform-cirru-quoted "|{} $ :files $ {}\n  |app.demo $ %{} :FileEntry\n    :ns $ %{} :CodeEntry\n      :code $ quote $ ns app.demo $ :require (app.other :as other) (lib.core :refer $ external)\n    :defs $ {}\n      |main $ %{} :CodeEntry\n        :code $ quote $ defn main () (helper) (external)\n      |helper $ %{} :CodeEntry\n        :code $ quote $ defn helper () |ok"
+                files $ :files loaded
                 graph $ analyze-deps files
                 deps $ .unwrap $ get graph ([] |app.demo |main)
+                main-path $ assert-type ([] |app.demo :defs |main) (List schema/DefinitionPathPart)
               assert= true $ includes? deps $ decode-map-as ([] |app.demo |helper :file) (Tuple String String Tag)
               assert= true $ includes? deps $ decode-map-as ([] |lib.core |external :def) (Tuple String String Tag)
               assert=
-                Some $ [] |app.demo :defs |helper
-                lookup-target-def |helper files ([] |app.demo :defs |main) |app
+                Some $ assert-type ([] |app.demo :defs |helper) (List schema/DefinitionPathPart)
+                lookup-target-def |helper files main-path |app
               assert=
-                Some $ [] |app.other :defs |entry
-                lookup-target-def |other/entry files ([] |app.demo :defs |main) |app
-              assert= None $ lookup-target-def |missing files ([] |app.demo :defs |main) |app
+                Some $ assert-type ([] |app.other :defs |entry) (List schema/DefinitionPathPart)
+                lookup-target-def |other/entry files main-path |app
+              assert= None $ lookup-target-def |missing files main-path |app
         'dependency-key $ %{} 'CodeEntry (:doc |)
           :code $ quote $ defn dependency-key (dependency)
             let[] (namespace name _kind) dependency $ [] namespace name
@@ -91,7 +80,7 @@
         'digit-pattern $ %{} 'CodeEntry (:doc |)
           :code $ quote $ defn digit-pattern () (calcit.js/new js/RegExp |^\d$)
           :examples $ []
-          :schema $ quote $ Fn (-> Dynamic) (:features :js-ffi)
+          :schema $ quote $ Fn (-> JsObject) (:features :js-ffi)
         'flatten $ %{} 'CodeEntry (:doc |)
           :code $ quote $ defn flatten (xs)
             match xs
@@ -216,23 +205,21 @@
         'lookup-target-def $ %{} 'CodeEntry (:doc |)
           :code $ quote $ defn lookup-target-def (token files def-path pkg)
             let
-                ns $ decode-map-as
-                  .unwrap-or (first def-path) |
-                  , 'String
-                file-fields $ schema/entry-fields $ .unwrap (get files ns)
-                file-defs $ decode-map-as
-                  .unwrap-or (get file-fields :defs) ({})
-                  Map String Dynamic
-                imports-form $ schema/entry-tree $ .unwrap (get file-fields :ns)
+                ns $ match (first def-path)
+                  (:some p0) (schema/path-part-string p0)
+                  (:none) |
+                file $ .unwrap $ get files ns
+                file-defs $ :defs file
+                imports-form $ :code $ :ns file
                 dict $ parse-import-dict imports-form
                 namespaces $ .unwrap $ get dict :namespaces
                 referred $ .unwrap $ get dict :defs
               if (contains? file-defs token)
-                Some $ [] ns :defs token
+                Some $ assert-type ([] ns :defs token) (List schema/DefinitionPathPart)
                 match (get referred token)
                   (:some target-ns)
                     if (starts-with? target-ns pkg)
-                      Some $ [] target-ns :defs token
+                      Some $ assert-type ([] target-ns :defs token) (List schema/DefinitionPathPart)
                       , None
                   (:none)
                     if
@@ -246,32 +233,27 @@
                         match (get namespaces ns-part)
                           (:some target-ns)
                             if (starts-with? target-ns pkg)
-                              Some $ [] target-ns :defs def-part
+                              Some $ assert-type ([] target-ns :defs def-part) (List schema/DefinitionPathPart)
                               , None
                           (:none) None
                       , None
           :examples $ []
-          :schema $ quote $ Fn String (Map String F) (List Dynamic) String
+          :schema $ quote $ Fn String (Map String schema/FileEntry) (List schema/DefinitionPathPart) String
             -> $ Option $ List schema/DefinitionPathPart
-            :generics F
           :tests $ [] $ %{} 'TestEntry (:name |referred-navigation)
             :code $ quote $ let
-                raw $ decode-map-as
-                  parse-cirru-edn "|{} $ :files $ {}\n  |app.demo $ %{} :FileEntry\n    :ns $ %{} :CodeEntry\n      :code $ quote $ ns app.demo $ :require (app.other :refer $ helper)\n    :defs $ {}"
-                  Map Tag Dynamic
-                loaded $ app.fetch/transform-cirru-quoted raw
-                files $ decode-map-as
-                  .unwrap $ get loaded :files
-                  Map String Dynamic
+                loaded $ app.fetch/transform-cirru-quoted "|{} $ :files $ {}\n  |app.demo $ %{} :FileEntry\n    :ns $ %{} :CodeEntry\n      :code $ quote $ ns app.demo $ :require (app.other :refer $ helper)\n    :defs $ {}"
+                files $ :files loaded
+                main-path $ assert-type ([] |app.demo :defs |main) (List schema/DefinitionPathPart)
               assert=
-                Some $ [] |app.other :defs |helper
-                lookup-target-def |helper files ([] |app.demo :defs |main) |app
+                Some $ assert-type ([] |app.other :defs |helper) (List schema/DefinitionPathPart)
+                lookup-target-def |helper files main-path |app
         'parse-import-dict $ %{} 'CodeEntry (:doc |)
           :code $ quote $ defn parse-import-dict (ns-form)
             let
                 rules $ rest $ decode-map-as
                   .unwrap-or (nth ns-form 2) ([])
-                  List Dynamic
+                  List ImportNode
                 initial $ decode-map-as
                   {}
                     :namespaces $ {}
@@ -283,7 +265,7 @@
               foldl rules initial $ fn (dict raw-rule)
                 hint-fn $ Fn
                   Map Tag $ Map String String
-                  , Dynamic $ ->
+                  , ImportNode $ ->
                     Map Tag $ Map String String
                 let
                     rule $ regularize-rule $ decode-map-as raw-rule (List ImportNode)
@@ -327,11 +309,17 @@
                     [] |respo.cursor |:as |cursor
                     [] "|\"bottom-tip" |:default |hud!
               assert= (Some |respo.core)
-                app.schema/path-value imports $ [] :defs |render!
+                get
+                  .unwrap $ get imports :defs
+                  , |render!
               assert= (Some |respo.cursor)
-                app.schema/path-value imports $ [] :namespaces |cursor
+                get
+                  .unwrap $ get imports :namespaces
+                  , |cursor
               assert= (Some "|\"bottom-tip")
-                app.schema/path-value imports $ [] :npm-defaults |hud!
+                get
+                  .unwrap $ get imports :npm-defaults
+                  , |hud!
         'regularize-rule $ %{} 'CodeEntry (:doc |)
           :code $ quote $ defn regularize-rule (rule)
             -> rule
@@ -384,7 +372,7 @@
                 children $ if looped? ([])
                   foldl
                     .unwrap-or (get deps-tree entry) ([])
-                    decode-map-as ([]) (List app.comp.call-tree/CallTree)
+                    assert-type ([]) (List CallTree)
                     fn (acc dependency)
                       hint-fn $ Fn (List CallTree) (Tuple String String Tag)
                         -> $ List CallTree
@@ -421,43 +409,38 @@
         'comp-call-tree $ %{} 'CodeEntry (:doc |)
           :code $ quote $ defn comp-call-tree (states deps-tree router pkg)
             let
-                cursor $
-                  get states :cursor
-                  , .unwrap-or $ []
-                state $
-                  get states :data
-                  , .unwrap-or $ {}
-                    :spin-pos $ [] 600 200
-                    :spin 0
+                cursor $ phlox.util/prop-cursor states
+                default-pos $ assert-type ([] 600 200) (List phlox.schema/PhloxPropValue)
+                default-state $ assert-type
+                  {} (:spin-pos default-pos) (:spin 0)
+                  Map phlox.schema/PhloxChildKey phlox.schema/PhloxPropValue
+                state $ phlox.util/prop-map-or states :data default-state
+                spin $ match (get state :spin)
+                  (:some v)
+                    match v
+                      (Number n) n
+                      _ 0
+                  (:none) 0
+                spin-pos $ match (get state :spin-pos)
+                  (:some v) v
+                  (:none) default-pos
                 call-tree $ build-call-tree deps-tree router $ #{}
               container ({})
-                ; w-js-log $ comp-curve 200 0.1 0.7 (hsluvx 20 100 60) 40
-                comp-sector call-tree 40
-                  decode-map-as
-                      get state :spin
-                      , .unwrap-or 0
-                    , 'Number
-                  * 2 &PI
-                  , 0
+                comp-sector call-tree 40 spin (* 2 &PI) 0
                 comp-spin-slider (>> states :c)
-                  {} (:unit 0.4) (:label |spin) (:fraction 1)
-                    :position $
-                      get state :spin-pos
-                      , .unwrap-or $ [] 600 200
-                    :value $ decode-map-as
-                        get state :spin
-                        , .unwrap-or 0
-                      , 'Number
+                  {} (:unit 0.4) (:label |spin) (:fraction 1) (:position spin-pos) (:value spin)
                     :on-change $ fn (value d!)
-                      d! $ :: :states cursor $ assoc state :spin value
+                      hint-fn $ Fn phlox.schema/PhloxPropValue phlox.schema/PhloxDispatch (-> Unit) (:features :io :js-ffi :state)
+                      d! cursor $ assoc state :spin value
                     :on-move $ fn (pos d!)
-                      d! $ :: :states cursor $ assoc state :spin-pos pos
+                      hint-fn $ Fn phlox.schema/PhloxPropValue phlox.schema/PhloxDispatch (-> Unit) (:features :io :js-ffi :state)
+                      d! cursor $ assoc state :spin-pos pos
           :examples $ []
-          :schema $ quote $ Fn (Map Dynamic Dynamic)
+          :schema $ quote $ Fn (Map phlox.schema/PhloxChildKey phlox.schema/PhloxPropValue)
             Map (List String)
               List $ Tuple String String Tag
             List String
-            , String (-> phlox.schema/PhloxElement) (:features :js-ffi :state)
+            , String (-> phlox.schema/PhloxElement) (:features :io :js-ffi :state)
         'comp-sector $ %{} 'CodeEntry (:doc |)
           :code $ quote $ defn comp-sector (call-tree radius start-radian radian-size idx)
             let
@@ -470,7 +453,7 @@
                 create-list :container ({})
                   map-indexed
                     loop
-                        acc $ decode-map-as ([]) (List phlox.schema/PhloxElement)
+                        acc $ assert-type ([]) (List phlox.schema/PhloxElement)
                         xs children
                         a0 start-radian
                       match (destruct-list xs)
@@ -484,7 +467,9 @@
                                   index $ count acc
                                 comp-sector x0 (+ radius thickness 20) a0 delta index
                               , xss $ + a0 delta
-                    fn (index sector) ([] index sector)
+                    fn (index sector)
+                      hint-fn $ Fn Number phlox.schema/PhloxElement $ -> (Tuple phlox.schema/PhloxChildKey phlox.schema/PhloxChild)
+                      assert-type ([] index sector) (Tuple phlox.schema/PhloxChildKey phlox.schema/PhloxChild)
                 comp-sector-curve radius start-radian radian-size
                   hslx
                     let
@@ -568,6 +553,11 @@
             phlox.comp.slider :refer $ comp-spin-slider
     'app.comp.command $ %{} 'FileEntry
       :defs $ {}
+        'FetchResponseHost $ %{} 'CodeEntry (:doc |)
+          :code $ quote $ deftrait FetchResponseHost (:ok Bool) (:status Number)
+          :examples $ []
+          :ffi $ {} (:backend :js) (:kind :external-object)
+          :schema $ quote Trait
         'commands $ %{} 'CodeEntry (:doc |)
           :code $ quote $ def commands
             []
@@ -588,38 +578,63 @@
         'comp-command $ %{} 'CodeEntry (:doc |)
           :code $ quote $ defcomp comp-command (states store on-close)
             let
-                cursor $ decode-map-as
-                  .unwrap-or (get states :cursor) ([])
-                  List respo.schema/CoordKey
-                state $ decode-map-as
-                    get states :data
-                    , .unwrap-or $ {} $ :content |
-                  Map Tag Dynamic
-                content $ decode-map-as
-                    get state :content
-                    , .unwrap-or |
-                  , 'String
-                editor $ decode-map-as
-                    get store :editor
-                    , .unwrap-or $ {}
-                  Map Tag Dynamic
-                def-path $ decode-map-as
-                  .unwrap-or
-                    app.schema/path-value editor $ [] :stack $ .unwrap-or (get editor :pointer) 0
-                    []
-                  List Dynamic
+                cursor $ match (get states :cursor)
+                  (:some v)
+                    match v
+                      (List xs)
+                        foldl xs
+                          assert-type ([]) (List respo.schema/CoordKey)
+                          fn (acc item)
+                            hint-fn $ Fn (List respo.schema/CoordKey) respo.schema/StateValue $ -> (List respo.schema/CoordKey)
+                            match item
+                              (Tag t) (append acc t)
+                              (String s) (append acc s)
+                              (Number n) (append acc n)
+                              _ acc
+                      _ $ assert-type ([]) (List respo.schema/CoordKey)
+                  (:none)
+                    assert-type ([]) (List respo.schema/CoordKey)
+                state $ match (get states :data)
+                  (:some v)
+                    match v
+                      (Map m) m
+                      _ $ assert-type
+                        {} $ :content |
+                        , respo.schema/States
+                  (:none)
+                    assert-type
+                      {} $ :content |
+                      , respo.schema/States
+                content $ match (get state :content)
+                  (:some v)
+                    match v
+                      (String s) s
+                      _ |
+                  (:none) |
+                def-path $ app.schema/current-def-path $ :editor store
                 set-box-text! $ fn (v d!)
                   hint-fn $ Fn String
                     Fn app.schema/Op $ -> Unit
                     -> Unit
-                    :features :js-ffi
+                    :features :io :js-ffi :state
                   let
                       box $ .unwrap $ browser/query-selector |#command-box
                       next $ str (browser/element-value box) v
                     browser/element-set-value! box next
                     browser/element-focus! box
-                    d! $ :: :states cursor $ assoc state :content next
-                  , &unit &unit
+                    d! $ app.schema/Op :states cursor $ assoc state :content next
+                  , &unit
+                submit! $ fn (d!)
+                  hint-fn $ Fn
+                    Fn app.schema/Op $ -> Unit
+                    -> Unit
+                    :features :io :js-ffi :state
+                  match (parse-command-tokens content)
+                    (:some parsed) (run-command parsed store d!)
+                    (:none)
+                      d! $ app.schema/Op :warn $ str "|invalid command:" content
+                  on-close d!
+                  , &unit
               [] (effect-focus)
                 div
                   {} (:class-name css/column)
@@ -633,35 +648,21 @@
                         hint-fn $ Fn respo.schema/RespoEvent
                           Fn app.schema/Op $ -> Unit
                           -> Unit
-                        d! $ :: :states cursor $ assoc state :content
-                          str $
-                            app.schema/event-field e :value
-                            , .unwrap-or |
+                        d! $ app.schema/Op :states cursor $ assoc state :content (respo.core/event-value e)
                         , &unit
                       :on-keydown $ fn (e d!)
                         hint-fn $ Fn respo.schema/RespoEvent
                           Fn app.schema/Op $ -> Unit
                           -> Unit
-                        cond
-                            = 13 $ decode-map-as
-                                app.schema/event-field e :keycode
-                                , .unwrap-or 0
-                              , 'Number
-                            let
-                                code $ decode-map-as
-                                  .unwrap-or
-                                    nth (parse-cirru-list content) 0
-                                    , |
-                                  , 'Dynamic
-                              match
-                                try-decode-map-as code $ List Dynamic
-                                (:ok parsed) (run-command parsed store d!)
-                                (:err _)
-                                  d! $ app.schema/Op :warn $ str "|invalid command:" code
-                              on-close d!
-                          (= |Escape (decode-map-as ((app.schema/event-field e :key) .unwrap-or |) 'String))
-                            on-close d!
-                          true nil
+                          :features :io :js-ffi :state
+                        let
+                            info $ respo.core/keyboard-info e
+                            k $ :key info
+                          cond
+                              = k |Enter
+                              submit! d!
+                            (= k |Escape) (on-close d!)
+                            true &unit
                         , &unit
                   space-y 16
                   div
@@ -671,72 +672,57 @@
                         hint-fn $ Fn respo.schema/RespoEvent
                           Fn app.schema/Op $ -> Unit
                           -> Unit
-                        let
-                            code $ decode-map-as
-                              .unwrap-or
-                                nth (parse-cirru-list content) 0
-                                , |
-                              , 'Dynamic
-                          match
-                            try-decode-map-as code $ List Dynamic
-                            (:ok parsed) (run-command parsed store d!)
-                            (:err _)
-                              d! $ app.schema/Op :warn $ str "|invalid command:" code
-                          on-close d!
+                          :features :io :js-ffi :state
+                        submit! d!
                         , &unit
                     space-x 16
                     list->
                       {} $ :style $ {} (:line-height |20px)
                       -> def-path $ map-indexed $ fn (idx piece)
-                        [] idx $ span $ {} (:class-name css-path-tag)
-                          :inner-text $ str piece
-                          :on-click $ fn (e d!)
-                            hint-fn $ Fn respo.schema/RespoEvent
-                              Fn app.schema/Op $ -> Unit
-                              -> Unit
-                            set-box-text! (str piece) d!
-                            , &unit
+                        let
+                            label $ app.schema/path-part-string piece
+                          [] idx $ span $ {} (:class-name css-path-tag) (:inner-text label)
+                            :on-click $ fn (e d!)
+                              hint-fn $ Fn respo.schema/RespoEvent
+                                Fn app.schema/Op $ -> Unit
+                                -> Unit
+                                :features :io :js-ffi :state
+                              set-box-text! label d!
+                              , &unit
                   space-y 8
-                  comp-command-tips $ fn (v d!)
-                    hint-fn $ Fn String
-                      Fn app.schema/Op $ -> Unit
-                      -> Unit
-                    set-box-text! v d!
-                    , &unit
+                  comp-command-tips set-box-text!
           :examples $ []
-          :schema $ quote $ Fn (Map Dynamic Dynamic) (Map Tag Dynamic)
+          :schema $ quote $ Fn respo.schema/States app.schema/Store
             Fn
               Fn app.schema/Op $ -> Unit
               -> Unit
             -> respo.schema/Component
             :features :io :js-ffi :state
         'comp-command-tips $ %{} 'CodeEntry (:doc |)
-          :code $ quote $ defcomp comp-command-tips (set-text!)
-            div ({})
-              list->
-                {} (:class-name css/row)
-                  :style $ {} (:flex-wrap :wrap) (:gap |8px)
-                -> commands $ map-indexed $ fn (idx info)
+          :code $ quote $ defcomp comp-command-tips (on-select)
+            list->
+              {} $ :style ui/column
+              -> commands $ map-indexed $ fn (idx item)
+                let
+                    code $ .unwrap-or (get item :code) |
+                    desc $ .unwrap-or (get item :desc) |
                   [] idx $ div
-                    {} $ :style $ {}
-                    span
-                      {} $ :on-click $ fn (e d!)
+                    {} (:class-name css-tip)
+                      :on-click $ fn (e d!)
                         hint-fn $ Fn respo.schema/RespoEvent
                           Fn app.schema/Op $ -> Unit
                           -> Unit
-                        set-text!
-                            get info :fill
-                            , .unwrap-or |
-                          , d!
-                        , &unit
-                      <>
-                        .unwrap-or (get info :tip) |
-                        decode-map-as css-tip 'String
+                          :features :io :js-ffi :state
+                        on-select code d!
+                    <> code
+                    space-x 16
+                    <> desc $ {} $ :color (hsl 0 0 60)
           :examples $ []
           :schema $ quote $ Fn
             Fn String
               Fn app.schema/Op $ -> Unit
               -> Unit
+              :features :io :js-ffi :state
             -> respo.schema/Component
         'css-command-box $ %{} 'CodeEntry (:doc |)
           :code $ quote $ defstyle css-command-box
@@ -770,117 +756,106 @@
           :code $ quote $ defn on-save (files saved-files d!)
             if mocked? (js/alert "|Data is mocked, nothing to save.")
               let
-                  content $ format-cirru-edn $ persistence/build-patch files saved-files
+                  content $ persistence/serialize-patch $ persistence/build-patch files saved-files
                 ->
                   js/fetch (str api-host |/compact-inc)
                     js-object (:method |PUT) (:body content)
                   .?!then $ fn (response)
-                    hint-fn $ Fn Dynamic (-> Unit) (:features :js-ffi)
-                    if
-                      decode-map-as (.-ok response) 'Bool
+                    hint-fn $ Fn FetchResponseHost (-> Unit) (:features :io :js-ffi :state)
+                    if (response :ok)
                       do
                         d! $ app.schema/Op :files-synced files
                         d! $ app.schema/Op :ok
-                      raise $ str "|Save failed: HTTP " $ decode-map-as (.-status response) 'Number
+                      raise $ str "|Save failed: HTTP " $ response :status
                     , &unit
                   .?!catch $ fn (error)
+                    hint-fn $ Fn JsObject (-> Unit) (:features :io :js-ffi :state)
                     d! $ app.schema/Op :warn $ decode-map-as (js/String error) 'String
                     , &unit
             , &unit
           :examples $ []
-          :schema $ quote $ Fn (Map String Dynamic) (Map String Dynamic)
-            Fn app.schema/Op $ -> Unit
+          :schema $ quote $ Fn (Map String app.schema/FileEntry) (Map String app.schema/FileEntry)
+            Fn app.schema/Op (-> Unit) (:features :io :state)
             -> Unit
-            :features :js-ffi
+            :features :io :js-ffi :state
+        'parse-command-tokens $ %{} 'CodeEntry (:doc |)
+          :code $ quote $ defn parse-command-tokens (content)
+            match (try-parse-cirru-list content)
+              (:err _msg) None
+              (:ok roots)
+                match (first roots)
+                  (:none) None
+                  (:some first-expr)
+                    match first-expr
+                      (String _s) None
+                      (List xs)
+                        Some $ foldl xs
+                          assert-type ([]) (List String)
+                          fn (acc item)
+                            hint-fn $ Fn (List String) CirruNode $ -> (List String)
+                            match item
+                              (String s) (append acc s)
+                              (List _) acc
+          :examples $ []
+          :schema $ quote $ Fn String
+            -> $ Option $ List String
         'run-command $ %{} 'CodeEntry (:doc |)
           :code $ quote $ defn run-command (code store d!)
             let
-                p1 $ decode-map-as
-                    get code 1
-                    , .unwrap-or |
-                  , 'String
+                p1 $ .unwrap-or (get code 1) |
                 maybe-p2 $ get code 2
                 p2 $ .unwrap-or maybe-p2 |
-                files $ decode-map-as
-                    get store :files
-                    , .unwrap-or $ {}
-                  Map String Dynamic
+                files $ :files store
+                cur-target $ fn () $ let
+                    def-path $ app.schema/current-def-path $ :editor store
+                    ns-part $ match (nth def-path 0)
+                      (:some p) (app.schema/path-part-string p)
+                      (:none) |
+                    def-part $ match (nth def-path 2)
+                      (:some p) (app.schema/path-part-string p)
+                      (:none) |
+                  [] ns-part def-part
               match
-                  first code
-                  , .unwrap-or |
+                .unwrap-or (first code) |
                 |add-ns $ d! $ app.schema/Op :add-ns p1
                 |rm-ns $ d! $ app.schema/Op :rm-ns p1
-                |add-def $ d! $ app.schema/Op :add-def
-                  [] p1 $ decode-map-as p2 String
-                |rm-def $ d! $ app.schema/Op :rm-def
-                  [] p1 $ decode-map-as p2 String
-                |mv-ns $ d! $ app.schema/Op :mv-ns
-                  [] p1 $ decode-map-as p2 String
-                |mv-def $ d! $ app.schema/Op :mv-def
-                  [] p1 $ decode-map-as p2 String
+                |add-def $ d! $ app.schema/Op :add-def ([] p1 p2)
+                |rm-def $ d! $ app.schema/Op :rm-def ([] p1 p2)
+                |mv-ns $ d! $ app.schema/Op :mv-ns ([] p1 p2)
+                |mv-def $ d! $ app.schema/Op :mv-def ([] p1 p2)
                 |load $ load-files! d! false
-                |save $ on-save files
-                  decode-map-as
-                      get store :saved-files
-                      , .unwrap-or $ {}
-                    Map String Dynamic
-                  , d!
+                |save $ on-save files (:saved-files store) d!
                 |pick $ if (= p1 |off)
                   d! $ app.schema/Op :picker-mode false
                   d! $ app.schema/Op :picker-mode true
                 |deps-tree $ do
                   d! $ app.schema/Op :deps-tree $ analyze-deps files
-                  d! $ app.schema/Op :router $ {} (:name :deps-tree)
+                  d! $ app.schema/Op :router $ app.schema/RouterState :name :deps-tree :data None
                 |deps-of $ do
                   d! $ app.schema/Op :deps-tree $ analyze-deps files
-                  d! $ app.schema/Op :router $ {} (:name :deps-of)
-                    :data $ if (.some? maybe-p2) ([] p1 p2)
-                      let
-                          editor $
-                            get store :editor
-                            , .unwrap-or $ {}
-                          def-path $ .unwrap-or
-                            app.schema/path-value editor $ [] :stack $ .unwrap-or (get editor :pointer) 0
-                            []
-                        []
-                            nth def-path 0
-                            , .unwrap-or |
-                          (nth def-path 2) .unwrap-or |
+                  d! $ app.schema/Op :router $ app.schema/RouterState :name :deps-of :data
+                    Some $ if (.some? maybe-p2) ([] p1 p2) (cur-target)
                 |call-tree $ do
                   d! $ app.schema/Op :deps-tree $ analyze-deps files
-                  d! $ app.schema/Op :router $ {} (:name :call-tree)
-                    :data $ if (.some? maybe-p2) ([] p1 p2)
-                      let
-                          editor $
-                            get store :editor
-                            , .unwrap-or $ {}
-                          def-path $ .unwrap-or
-                            app.schema/path-value editor $ [] :stack $ .unwrap-or (get editor :pointer) 0
-                            []
-                        []
-                            nth def-path 0
-                            , .unwrap-or |
-                          (nth def-path 2) .unwrap-or |
+                  d! $ app.schema/Op :router $ app.schema/RouterState :name :call-tree :data
+                    Some $ if (.some? maybe-p2) ([] p1 p2) (cur-target)
                 _ $ d! $ app.schema/Op :warn (str "|invalid command: " code)
             , &unit
           :examples $ []
-          :schema $ quote $ Fn (List Dynamic) (Map Tag Dynamic)
-            Fn app.schema/Op $ -> Unit
+          :schema $ quote $ Fn (List String) app.schema/Store
+            Fn app.schema/Op (-> Unit) (:features :io :state)
             -> Unit
             :features :io :js-ffi :state
           :tests $ [] $ %{} 'TestEntry
             :name |commands-dispatch-current-enums-and-selected-target
             :code $ quote $ let
-                ops $ ref $ decode-map-as ([]) (List app.schema/Op)
+                ops $ ref $ assert-type ([]) (List app.schema/Op)
                 capture $ fn (op)
-                  hint-fn $ Fn app.schema/Op $ -> Unit
+                  hint-fn $ Fn app.schema/Op (-> Unit) (:features :state)
                   swap! ops conj op
                   , &unit
-                store $ {}
-                  :files $ {}
-                  :editor $ {}
-                    :stack $ [] $ [] |app.demo :defs |beta
-                    :pointer 0
+                beta-path $ assert-type ([] |app.demo :defs |beta) (List app.schema/DefinitionPathPart)
+                store $ assoc app.schema/store :editor $ assoc (:editor app.schema/store) :stack ([] beta-path)
               assert= &unit $ run-command ([] |add-ns |new.ns) store capture
               run-command ([] |mv-def |app.demo/alpha |app.other/beta) store capture
               run-command ([] |pick |off) store capture
@@ -892,11 +867,9 @@
                   app.schema/Op :mv-def $ [] |app.demo/alpha |app.other/beta
                   app.schema/Op :picker-mode false
                   app.schema/Op :deps-tree $ {}
-                  app.schema/Op :router $ {} (:name :deps-of)
-                    :data $ [] |app.demo |alpha
+                  app.schema/Op :router $ app.schema/RouterState :name :deps-of :data $ Some ([] |app.demo |alpha)
                   app.schema/Op :deps-tree $ {}
-                  app.schema/Op :router $ {} (:name :call-tree)
-                    :data $ [] |app.demo |beta
+                  app.schema/Op :router $ app.schema/RouterState :name :call-tree :data $ Some ([] |app.demo |beta)
                   app.schema/Op :warn $ str "|invalid command: " $ [] |unknown
                 , @ops
       :ns $ %{} 'NsEntry (:doc |)
@@ -939,20 +912,13 @@
             -> phlox.schema/PhloxElement
             :features :js-ffi
         'comp-deps-of $ %{} 'CodeEntry (:doc |)
-          :code $ quote $ defn comp-deps-of (deps-tree entry pkg) (; js/console.log deps-tree entry)
+          :code $ quote $ defn comp-deps-of (deps-tree entry pkg)
             if (contains? deps-tree entry)
               let
                   deps $ .unwrap-or (get deps-tree entry) ([])
                   internal-deps $ -> deps $ filter
                     fn (item)
                       starts-with?
-                        .unwrap-or
-                          nth (dependency-key item) 0
-                          , |
-                        , pkg
-                  external-deps $ -> deps $ filter
-                    fn (item)
-                      not $ starts-with?
                         .unwrap-or
                           nth (dependency-key item) 0
                           , |
@@ -991,70 +957,85 @@
                   create-list :container
                     {} $ :position $ [] -200 -40
                     -> dependants &set:to-list $ map-indexed $ fn (idx item)
-                      [] idx $ comp-button $ {}
-                        :text $ str
-                          .unwrap-or (nth item 0) |
-                          , |/
-                            .unwrap-or (nth item 1) |
-                            , "|  " $ count
-                              .unwrap-or (get deps-tree item) ([])
-                        :position $ [] 0 $ * idx 40
-                        :align-right? true
-                        :on $ {} $ :pointertap
-                          fn (e d!)
-                            hint-fn $ Fn phlox.core/PixiPointerEventHost
-                              Fn app.schema/Op $ -> Unit
-                              -> Unit
-                              :features :js-ffi
-                            if
-                              or
-                                decode-map-as (.-metaKey e) 'Bool
-                                decode-map-as (.-ctrlKey e) 'Bool
-                              do
-                                d! $ app.schema/Op :def-path $ []
-                                  .unwrap $ get item 0
-                                  , :defs
-                                    .unwrap $ get item 1
-                                d! $ app.schema/Op :router $ {} (:name :editor)
-                              d! $ app.schema/Op :router $ {} (:name :deps-of) (:data item)
-                            , &unit
+                      hint-fn $ Fn Number (List String)
+                        -> $ Tuple phlox.schema/PhloxChildKey phlox.schema/PhloxChild
+                        :features :js-ffi :state
+                      assert-type
+                        [] idx $ comp-button $ {}
+                          :text $ str
+                            .unwrap-or (nth item 0) |
+                            , |/
+                              .unwrap-or (nth item 1) |
+                              , "|  " $ count
+                                .unwrap-or (get deps-tree item) ([])
+                          :position $ [] 0 $ * idx 40
+                          :align-right? true
+                          :on $ {} $ :pointertap
+                            fn (e d!)
+                              hint-fn $ Fn phlox.schema/PhloxPropValue phlox.schema/PhloxDispatch (-> Unit) (:features :io :js-ffi :state)
+                              match e
+                                (phlox.schema/PhloxHostObject raw-ev)
+                                  if
+                                    or
+                                      decode-map-as (.-metaKey raw-ev) 'Bool
+                                      decode-map-as (.-ctrlKey raw-ev) 'Bool
+                                    do
+                                      d! :def-path $ assert-type
+                                        []
+                                          .unwrap $ get item 0
+                                          , :defs $ .unwrap $ get item 1
+                                        List phlox.schema/PhloxPropValue
+                                      d! :router :editor
+                                    d! :router $ assert-type
+                                      [] :deps-of
+                                        .unwrap $ get item 0
+                                        .unwrap $ get item 1
+                                      List phlox.schema/PhloxPropValue
+                                _ &unit
+                              , &unit
+                        Tuple phlox.schema/PhloxChildKey phlox.schema/PhloxChild
                   create-list :container
                     {} $ :position $ [] 320 -40
                     -> internal-deps $ map-indexed $ fn (idx item)
-                      [] idx $ comp-button $ {}
-                        :text $ let
-                            item-ns $ .unwrap-or
-                              nth (dependency-key item) 0
-                              , |
-                            item-def $ .unwrap-or
-                              nth (dependency-key item) 1
-                              , |
-                          if (starts-with? item-ns pkg)
-                            str item-ns |/ item-def "|  " $ count $ .unwrap-or
-                              get deps-tree $ dependency-key item
-                              []
-                            str item-ns |/ item-def
-                        :position $ [] 0 $ * idx 40
-                        :align-right? false
-                        :on $ {} $ :pointertap
-                          fn (e d!)
-                            hint-fn $ Fn phlox.core/PixiPointerEventHost
-                              Fn app.schema/Op $ -> Unit
-                              -> Unit
-                              :features :js-ffi
-                            if
-                              or
-                                decode-map-as (.-metaKey e) 'Bool
-                                decode-map-as (.-ctrlKey e) 'Bool
-                              do
-                                d! $ app.schema/Op :def-path $ []
-                                  .unwrap $ get (dependency-key item) 0
-                                  , :defs
-                                    .unwrap $ get (dependency-key item) 1
-                                d! $ app.schema/Op :router $ {} (:name :editor)
-                              d! $ app.schema/Op :router $ {} (:name :deps-of)
-                                :data $ dependency-key item
-                            , &unit
+                      hint-fn $ Fn Number (Tuple String String Tag)
+                        -> $ Tuple phlox.schema/PhloxChildKey phlox.schema/PhloxChild
+                        :features :js-ffi :state
+                      let
+                          key $ dependency-key item
+                          label $ str
+                            .unwrap-or (nth key 0) |
+                            , |/
+                              .unwrap-or (nth key 1) |
+                              , "|  " $ count
+                                .unwrap-or (get deps-tree key) ([])
+                        assert-type
+                          [] idx $ comp-button $ {} (:text label)
+                            :position $ [] 0 $ * idx 40
+                            :align-right? false
+                            :on $ {} $ :pointertap
+                              fn (e d!)
+                                hint-fn $ Fn phlox.schema/PhloxPropValue phlox.schema/PhloxDispatch (-> Unit) (:features :io :js-ffi :state)
+                                match e
+                                  (phlox.schema/PhloxHostObject raw-ev)
+                                    if
+                                      or
+                                        decode-map-as (.-metaKey raw-ev) 'Bool
+                                        decode-map-as (.-ctrlKey raw-ev) 'Bool
+                                      do
+                                        d! :def-path $ assert-type
+                                          []
+                                            .unwrap $ get key 0
+                                            , :defs $ .unwrap $ get key 1
+                                          List phlox.schema/PhloxPropValue
+                                        d! :router :editor
+                                      d! :router $ assert-type
+                                        [] :deps-of
+                                          .unwrap $ get key 0
+                                          .unwrap $ get key 1
+                                        List phlox.schema/PhloxPropValue
+                                  _ &unit
+                                , &unit
+                          Tuple phlox.schema/PhloxChildKey phlox.schema/PhloxChild
               text $ {}
                 :text $ str "|not found: " entry
                 :position $ [] 1 1
@@ -1218,50 +1199,61 @@
                             :to-p to
                 create-list :container ({})
                   map-indexed metrics $ fn (idx info)
+                    hint-fn $ Fn Number DefMetrics
+                      -> $ Tuple phlox.schema/PhloxChildKey phlox.schema/PhloxChild
+                      :features :js-ffi :state
                     let
                         position $ expand-layout-xy info
                         label $ str-def-entry (info :entry) pkg
-                      [] idx $ container ({})
-                        rect $ {} (:position position)
-                          :size $ [] (measure-text-width! label 14 |Hind) 20
-                          :fill $ hslx 0 0 20
-                        text $ {} (:text label)
-                          :position $ complex/add position $ [] 4 0
-                          :style $ {} (:font-size 14) (:font-family |Hind)
-                            :fill $ hslx 0 0 80
-                        create-list :container ({})
-                          map-indexed (info :scoped-defs)
-                            fn (idx entry)
-                              let
-                                  key $ dependency-key entry
-                                  label $ str-def-entry key pkg
-                                  offset $ [] 0 $ * 20 (inc idx)
-                                [] idx $ container ({})
-                                  rect $ {} (:alpha 0.3)
-                                    :position $ complex/add position offset
-                                    :size $ []
-                                      + 8 $ measure-text-width! label 14 |Hind
-                                      , 20
-                                    :fill $ hslx 0 0 20
-                                    :on $ {} $ :pointertap
-                                      fn (event d!)
-                                        hint-fn $ Fn phlox.core/PixiPointerEventHost
-                                          Fn app.schema/Op $ -> Unit
-                                          -> Unit
-                                          :features :js-ffi
-                                        when
-                                          decode-map-as (.-metaKey event) 'Bool
-                                          d! $ app.schema/Op :router $ {} (:name :editor)
-                                          d! $ app.schema/Op :def-path $ []
-                                            .unwrap $ nth key 0
-                                            , :defs
-                                              .unwrap $ nth key 1
-                                        , &unit
-                                  text $ {} (:text label)
-                                    :position $ complex/add position $ [] 4
-                                      * 20 $ inc idx
-                                    :style $ {} (:font-size 14) (:font-family |Hind)
-                                      :fill $ hslx 180 30 40
+                      assert-type
+                        [] idx $ container ({})
+                          rect $ {} (:position position)
+                            :size $ [] (measure-text-width! label 14 |Hind) 20
+                            :fill $ hslx 0 0 20
+                          text $ {} (:text label)
+                            :position $ complex/add position $ [] 4 0
+                            :style $ {} (:font-size 14) (:font-family |Hind)
+                              :fill $ hslx 0 0 80
+                          create-list :container ({})
+                            map-indexed (info :scoped-defs)
+                              fn (sub-idx entry)
+                                hint-fn $ Fn Number (Tuple String String Tag)
+                                  -> $ Tuple phlox.schema/PhloxChildKey phlox.schema/PhloxChild
+                                  :features :js-ffi :state
+                                let
+                                    key $ dependency-key entry
+                                    sub-label $ str-def-entry key pkg
+                                    offset $ [] 0 $ * 20 (inc sub-idx)
+                                  assert-type
+                                    [] sub-idx $ container ({})
+                                      rect $ {} (:alpha 0.3)
+                                        :position $ complex/add position offset
+                                        :size $ []
+                                          + 8 $ measure-text-width! sub-label 14 |Hind
+                                          , 20
+                                        :fill $ hslx 0 0 20
+                                        :on $ {} $ :pointertap
+                                          fn (event d!)
+                                            hint-fn $ Fn phlox.schema/PhloxPropValue phlox.schema/PhloxDispatch (-> Unit) (:features :io :js-ffi :state)
+                                            match event
+                                              (phlox.schema/PhloxHostObject raw-ev)
+                                                when
+                                                  decode-map-as (.-metaKey raw-ev) 'Bool
+                                                  d! :router :editor
+                                                  d! :def-path $ assert-type
+                                                    []
+                                                      .unwrap $ nth key 0
+                                                      , :defs $ .unwrap $ nth key 1
+                                                    List phlox.schema/PhloxPropValue
+                                              _ &unit
+                                            , &unit
+                                      text $ {} (:text sub-label)
+                                        :position $ complex/add position $ [] 4
+                                          * 20 $ inc sub-idx
+                                        :style $ {} (:font-size 14) (:font-family |Hind)
+                                          :fill $ hslx 180 30 40
+                                    Tuple phlox.schema/PhloxChildKey phlox.schema/PhloxChild
+                        Tuple phlox.schema/PhloxChildKey phlox.schema/PhloxChild
           :examples $ []
           :schema $ quote $ Fn
             Map (List String)
@@ -1355,12 +1347,19 @@
             {} (:radius dot-radius) (:alpha 1)
               :position $ [] 0 0
           :examples $ []
-          :schema $ quote $ Map Tag Dynamic
+          :schema $ quote $ Map Tag phlox.schema/PhloxPropValue
         'char-keymap $ %{} 'CodeEntry (:doc |)
           :code $ quote $ defn char-keymap (key)
             match key (|: |;) (|; |:) (|\ ||) (|| |\) (_ key)
           :examples $ []
           :schema $ quote $ Fn String (-> String)
+        'cirru->phlox $ %{} 'CodeEntry (:doc |)
+          :code $ quote $ defn cirru->phlox (node)
+            match node
+              (String s) s
+              (List xs) (map xs cirru->phlox)
+          :examples $ []
+          :schema $ quote $ Fn CirruNode (-> phlox.schema/PhloxPropValue)
         'comp-editor $ %{} 'CodeEntry (:doc |)
           :code $ quote $ defn comp-editor (entry focus def-path pkg)
             let
@@ -1373,41 +1372,50 @@
                   true $ wrap-block-expr item ([]) focus
               container
                 {} $ :on-keyboard $ {}
-                  :down $ fn (e d!)
-                    hint-fn $ Fn (Map Tag Dynamic)
-                      Fn schema/Op $ -> Unit
-                      -> Unit
-                      :features :js-ffi
-                    let
-                        key $ decode-map-as
-                          .unwrap-or (app.schema/event-field e :key) |
-                          , 'String
-                        event $ browser/keyboard-event-host $ .unwrap (app.schema/event-field e :event)
-                        meta? $ decode-map-as
-                          .unwrap-or (app.schema/event-field e :meta?) false
-                          , 'Bool
-                        body $ .unwrap $ browser/document-body
-                        target-is-body? $ match
-                          js-nullish->option $ event :target
-                          (:some target) (identical? body target)
-                          (:none) false
-                      when (= |Tab key) (event .prevent-default!) (event .stop-propagation!) (browser/element-focus! body)
-                      when
-                        and
-                          not $ and meta? $ = |Tab key
-                          , target-is-body?
-                        match (schema/code-at-focus item focus)
-                          (:none) &unit
-                          (:some target)
-                            match target
-                              (List _children)
-                                handle-expr-event focus def-path (dissoc e :event) d!
-                              (String token)
-                                handle-leaf-event focus def-path token (dissoc e :event) d!
+                  :down $ fn (raw-e d!)
+                    hint-fn $ Fn phlox.schema/PhloxPropValue phlox.schema/PhloxDispatch (-> Unit) (:features :io :js-ffi :state)
+                    match raw-e
+                      (Map e)
+                        let
+                            ev $ phlox-key-event e
+                            key $ :key ev
+                            meta? $ :meta? ev
+                            body $ .unwrap $ browser/document-body
+                            raw-event $ match (get e :event)
+                              (:some v)
+                                match v
+                                  (phlox.schema/PhloxHostObject host-ev)
+                                    Some $ browser/keyboard-event-host host-ev
+                                  _ None
+                              (:none) None
+                            target-is-body? $ match raw-event
+                              (:some event)
+                                match
+                                  js-nullish->option $ event :target
+                                  (:some target) (identical? body target)
+                                  (:none) false
+                              (:none) false
+                            op-d! $ op->phlox-dispatch d!
+                          when (= |Tab key)
+                            match raw-event
+                              (:some event)
+                                do (event .prevent-default!) (event .stop-propagation!) (browser/element-focus! body)
+                              (:none) &unit
+                          when
+                            and
+                              not $ and meta? $ = |Tab key
+                              , target-is-body?
+                            match (schema/code-at-focus item focus)
+                              (:none) &unit
+                              (:some target)
+                                match target
+                                  (List _children) (handle-expr-event focus def-path ev op-d!)
+                                  (String token) (handle-leaf-event focus def-path token ev op-d!)
+                      _ &unit
                     , &unit
                 info :tree
           :examples $ []
-          :schema $ quote $ Fn Dynamic (List Number) (List schema/DefinitionPathPart) String (-> phlox.schema/PhloxElement) (:features :js-ffi :state)
+          :schema $ quote $ Fn schema/CodeEntry (List Number) (List schema/DefinitionPathPart) String (-> phlox.schema/PhloxElement) (:features :js-ffi :state)
         'comp-error $ %{} 'CodeEntry (:doc |)
           :code $ quote $ defcomp comp-error (ys)
             circle
@@ -1421,6 +1429,105 @@
                 :style $ {} (:fill |red) (:font-size 10) (:font-family "|Roboto Mono")
           :examples $ []
           :schema $ quote $ Fn Input (-> phlox.schema/PhloxElement) (:generics Input)
+        'dot-props $ %{} 'CodeEntry (:doc |)
+          :code $ quote $ defn dot-props (fill tap)
+            {} (:radius dot-radius) (:alpha 1)
+              :position $ [] 0 0
+              :fill fill
+              :on $ {} $ :pointertap tap
+          :examples $ []
+          :schema $ quote $ Fn Number
+            Fn phlox.schema/PhloxPropValue phlox.schema/PhloxDispatch (-> Unit) (:features :io :js-ffi :state)
+            -> $ Map Tag phlox.schema/PhloxPropValue
+        'edit-op->phlox $ %{} 'CodeEntry (:doc |)
+          :code $ quote $ defn edit-op->phlox (op)
+            match op
+              (:update-token pair)
+                let[] (coord tok) pair $ assert-type
+                  [] :update-token (nums->phlox coord) tok
+                  List phlox.schema/PhloxPropValue
+              (:after-token c)
+                assert-type
+                  [] :after-token $ nums->phlox c
+                  List phlox.schema/PhloxPropValue
+              (:fold-node c)
+                assert-type
+                  [] :fold-node $ nums->phlox c
+                  List phlox.schema/PhloxPropValue
+              (:unfold-expression c)
+                assert-type
+                  [] :unfold-expression $ nums->phlox c
+                  List phlox.schema/PhloxPropValue
+              (:unfold-token c)
+                assert-type
+                  [] :unfold-token $ nums->phlox c
+                  List phlox.schema/PhloxPropValue
+              (:before-expression c)
+                assert-type
+                  [] :before-expression $ nums->phlox c
+                  List phlox.schema/PhloxPropValue
+              (:after-expression c)
+                assert-type
+                  [] :after-expression $ nums->phlox c
+                  List phlox.schema/PhloxPropValue
+              (:prepend-expression c)
+                assert-type
+                  [] :prepend-expression $ nums->phlox c
+                  List phlox.schema/PhloxPropValue
+              (:append-expression c)
+                assert-type
+                  [] :append-expression $ nums->phlox c
+                  List phlox.schema/PhloxPropValue
+              (:before-token c)
+                assert-type
+                  [] :before-token $ nums->phlox c
+                  List phlox.schema/PhloxPropValue
+              (:remove-node c)
+                assert-type
+                  [] :remove-node $ nums->phlox c
+                  List phlox.schema/PhloxPropValue
+              (:focus-to c)
+                assert-type
+                  [] :focus-to $ nums->phlox c
+                  List phlox.schema/PhloxPropValue
+              (:node-up c)
+                assert-type
+                  [] :node-up $ nums->phlox c
+                  List phlox.schema/PhloxPropValue
+              (:expression-down c)
+                assert-type
+                  [] :expression-down $ nums->phlox c
+                  List phlox.schema/PhloxPropValue
+              (:node-left c)
+                assert-type
+                  [] :node-left $ nums->phlox c
+                  List phlox.schema/PhloxPropValue
+              (:node-right c)
+                assert-type
+                  [] :node-right $ nums->phlox c
+                  List phlox.schema/PhloxPropValue
+              (:command-copy c)
+                assert-type
+                  [] :command-copy $ nums->phlox c
+                  List phlox.schema/PhloxPropValue
+              (:command-cut c)
+                assert-type
+                  [] :command-cut $ nums->phlox c
+                  List phlox.schema/PhloxPropValue
+              (:command-paste c)
+                assert-type
+                  [] :command-paste $ nums->phlox c
+                  List phlox.schema/PhloxPropValue
+              (:tree-reset c)
+                assert-type
+                  [] :tree-reset $ cirru->phlox c
+                  List phlox.schema/PhloxPropValue
+              (:duplicate-expression c)
+                assert-type
+                  [] :duplicate-expression $ nums->phlox c
+                  List phlox.schema/PhloxPropValue
+          :examples $ []
+          :schema $ quote $ Fn cirru-editor.schema/EditOp (-> phlox.schema/PhloxPropValue)
         'event-position $ %{} 'CodeEntry (:doc |)
           :code $ quote $ defn event-position (event)
             let
@@ -1433,29 +1540,15 @@
                     decode-map-as (point :y) 'Number
                 raise "|Expected a Pixi global point"
           :examples $ []
-          :schema $ quote $ Fn phlox.core/PixiPointerEventHost
+          :schema $ quote $ Fn phlox.schema/PhloxHostObject
             -> $ List Number
             :features :js-ffi
         'handle-expr-event $ %{} 'CodeEntry (:doc |)
           :code $ quote $ defn handle-expr-event (focus def-path e d!)
             let
-                key $ decode-map-as
-                    app.schema/event-field e :key
-                    , .unwrap-or |
-                  , 'String
-                meta? $ or
-                  decode-map-as
-                      app.schema/event-field e :meta?
-                      , .unwrap-or false
-                    , 'Bool
-                  decode-map-as
-                      app.schema/event-field e :ctrl?
-                      , .unwrap-or false
-                    , 'Bool
-                shift? $ decode-map-as
-                    app.schema/event-field e :shift?
-                    , .unwrap-or false
-                  , 'Bool
+                key $ :key e
+                meta? $ or (:meta? e) (:ctrl? e)
+                shift? $ :shift? e
               cond
                   = |Backspace key
                   d! $ app.schema/Op :call-cirru-edit $ cirru-editor.schema/EditOp :remove-node focus
@@ -1493,41 +1586,22 @@
                   d! $ app.schema/Op :call-cirru-edit $ cirru-editor.schema/EditOp :command-paste focus
                 (and meta? (= |e key))
                   d! $ app.schema/Op :def-path $ []
-                    decode-map-as
-                      .unwrap $ first def-path
-                      , 'String
+                    schema/path-part-string $ .unwrap $ first def-path
                     , :ns
                 true $ do (js/console.log "|unknown event:" e) &unit
             , &unit
           :examples $ []
-          :schema $ quote $ Fn (List Number) (List schema/DefinitionPathPart) (Map Tag Dynamic)
-            Fn schema/Op $ -> Unit
+          :schema $ quote $ Fn (List Number) (List schema/DefinitionPathPart) schema/KeyEvent
+            Fn schema/Op (-> Unit) (:features :io :js-ffi :state)
             -> Unit
-            :features :js-ffi
+            :features :io :js-ffi :state
         'handle-leaf-event $ %{} 'CodeEntry (:doc |)
           :code $ quote $ defn handle-leaf-event (focus def-path token e d!)
             let
-                key $ decode-map-as
-                    app.schema/event-field e :key
-                    , .unwrap-or |
-                  , 'String
-                code $ decode-map-as
-                    app.schema/event-field e :key-code
-                    , .unwrap-or 0
-                  , 'Number
-                meta? $ or
-                  decode-map-as
-                      app.schema/event-field e :meta?
-                      , .unwrap-or false
-                    , 'Bool
-                  decode-map-as
-                      app.schema/event-field e :ctrl?
-                      , .unwrap-or false
-                    , 'Bool
-                shift? $ decode-map-as
-                    app.schema/event-field e :shift?
-                    , .unwrap-or false
-                  , 'Bool
+                key $ :key e
+                code $ :key-code e
+                meta? $ or (:meta? e) (:ctrl? e)
+                shift? $ :shift? e
               cond
                   = |Backspace key
                   if
@@ -1562,9 +1636,7 @@
                   d! $ app.schema/Op :call-cirru-edit $ cirru-editor.schema/EditOp :command-paste focus
                 (and meta? (= |e key))
                   d! $ app.schema/Op :def-path $ []
-                    decode-map-as
-                      .unwrap $ first def-path
-                      , 'String
+                    schema/path-part-string $ .unwrap $ first def-path
                     , :ns
                 (and (= 1 (count key)) (not meta?))
                   d! $ app.schema/Op :call-cirru-edit $ app.schema/update-token-op focus
@@ -1572,37 +1644,37 @@
                 true $ do (js/console.warn "|unknown event:" e) &unit
             , &unit
           :examples $ []
-          :schema $ quote $ Fn (List Number) (List schema/DefinitionPathPart) String (Map Tag Dynamic)
-            Fn schema/Op $ -> Unit
+          :schema $ quote $ Fn (List Number) (List schema/DefinitionPathPart) String schema/KeyEvent
+            Fn schema/Op (-> Unit) (:features :io :js-ffi :state)
             -> Unit
-            :features :js-ffi
+            :features :io :js-ffi :state
           :tests $ [] $ %{} 'TestEntry (:name |keyboard-produces-current-enum-operations)
             :code $ quote $ let
-                events $ ref $ decode-map-as ([]) (List app.schema/Op)
+                events $ ref $ assert-type ([]) (List schema/Op)
                 capture $ fn (operation)
-                  hint-fn $ Fn schema/Op $ -> Unit
+                  hint-fn $ Fn schema/Op (-> Unit) (:features :state)
                   swap! events conj operation
                   , &unit
                 focus $ [] 1
-                path $ [] |app.demo :defs |main
+                path $ assert-type ([] |app.demo :defs |main) (List schema/DefinitionPathPart)
               handle-leaf-event focus path |abc
-                {} (:key |Enter) (:key-code 13)
+                schema/KeyEvent :key |Enter :key-code 13 :meta? false :ctrl? false :shift? false
                 , capture
               handle-expr-event focus path
-                {} (:key |Enter) (:meta? true) (:shift? true)
+                schema/KeyEvent :key |Enter :key-code 13 :meta? true :ctrl? false :shift? true
                 , capture
               handle-leaf-event focus path |abc
-                {} (:key |Backspace) (:key-code 8)
+                schema/KeyEvent :key |Backspace :key-code 8 :meta? false :ctrl? false :shift? false
                 , capture
               handle-leaf-event focus path |abc
-                {} (:key |e) (:key-code 69) (:meta? true)
+                schema/KeyEvent :key |e :key-code 69 :meta? true :ctrl? false :shift? false
                 , capture
               assert=
                 []
                   app.schema/Op :call-cirru-edit $ cirru-editor.schema/EditOp :after-token focus
                   app.schema/Op :call-cirru-edit $ cirru-editor.schema/EditOp :append-expression focus
                   app.schema/Op :call-cirru-edit $ app.schema/update-token-op focus |ab
-                  app.schema/Op :def-path $ [] |app.demo :ns
+                  app.schema/Op :def-path $ assert-type ([] |app.demo :ns) (List schema/DefinitionPathPart)
                 , @events
         'is-linear? $ %{} 'CodeEntry (:doc |)
           :code $ quote $ defn is-linear? (xs)
@@ -1624,37 +1696,125 @@
               assert= false $ is-linear? $ [] ([] |a) |b
               assert= true $ with-linear? $ [] ([] |a) |b
               assert= true $ all-block? $ [] ([] |a) ([] |b)
+        'nums->phlox $ %{} 'CodeEntry (:doc |)
+          :code $ quote $ defn nums->phlox (xs)
+            map xs $ fn (n) (assert-type n phlox.schema/PhloxPropValue)
+          :examples $ []
+          :schema $ quote $ Fn (List Number)
+            -> $ List phlox.schema/PhloxPropValue
         'on-expr-click $ %{} 'CodeEntry (:doc |)
           :code $ quote $ defn on-expr-click (e code coord d!)
             if
               or
                 decode-map-as (.-metaKey e) 'Bool
                 decode-map-as (.-ctrlKey e) 'Bool
-              prompt-at! (event-position e)
+              prompt-with-dispatch! (event-position e)
                 {} (:textarea? true)
-                  :initial $ format-cirru $ [] code
+                  :initial $ app.persistence/format-cirru-doc code
                   :style $ {} $ :font-family code-font
                 fn (content)
-                  hint-fn $ Fn String $ -> Unit
-                  match
-                    first $ parse-cirru-list content
-                    (:some tree)
-                      d! $ app.schema/replace-node-op coord tree
-                    (:none)
-                      d! $ app.schema/Op :warn "|Empty expression; existing code was not changed"
+                  hint-fn $ Fn String (-> Unit) (:features :io :js-ffi :state)
+                  match (try-parse-cirru-list content)
+                    (:ok parsed)
+                      match (first parsed)
+                        (:some tree)
+                          d! $ app.schema/replace-node-op coord tree
+                        (:none)
+                          d! $ app.schema/Op :warn "|Empty expression; existing code was not changed"
+                    (:err msg)
+                      d! $ app.schema/Op :warn msg
                   , &unit
               d! $ app.schema/Op :focus-or-pick coord
             , &unit
           :examples $ []
-          :schema $ quote $ Fn phlox.core/PixiPointerEventHost (List CirruNode) (List Number)
-            Fn schema/Op $ -> Unit
+          :schema $ quote $ Fn phlox.schema/PhloxHostObject (List CirruNode) (List Number)
+            Fn schema/Op (-> Unit) (:features :io :js-ffi :state)
             -> Unit
-            :features :js-ffi :state
+            :features :io :js-ffi :state
+        'op->phlox-dispatch $ %{} 'CodeEntry (:doc |)
+          :code $ quote $ defn op->phlox-dispatch (d!)
+            fn (op)
+              hint-fn $ Fn schema/Op (-> Unit) (:features :io :js-ffi :state)
+              match op
+                (:focus-or-pick coord)
+                  d! :focus-or-pick $ nums->phlox coord
+                (:warn msg) (d! :warn msg)
+                (:effect-goto-def token) (d! :effect-goto-def token)
+                (:def-path path)
+                  d! :def-path $ map path $ fn (p)
+                    match p
+                      (String s) (assert-type s phlox.schema/PhloxPropValue)
+                      (Tag t) (assert-type t phlox.schema/PhloxPropValue)
+                (:cirru-edit-node pair)
+                  let[] (coord node) pair $ d! :cirru-edit-node $ assert-type
+                    [] (nums->phlox coord) (cirru->phlox node)
+                    List phlox.schema/PhloxPropValue
+                (:call-cirru-edit edit-op)
+                  d! :call-cirru-edit $ edit-op->phlox edit-op
+                _ &unit
+              , &unit
+          :examples $ []
+          :schema $ quote $ Fn phlox.schema/PhloxDispatch
+            -> $ Fn schema/Op (-> Unit) (:features :io :js-ffi :state)
         'pattern-number $ %{} 'CodeEntry (:doc |)
           :code $ quote $ defn pattern-number ()
             js-cast (calcit.js/new js/RegExp "|^-?\\d+(\\.\\d+)?$") app.comp.editor/RegexHost
           :examples $ []
           :schema $ quote $ Fn (-> RegexHost) (:features :js-ffi)
+        'phlox-child $ %{} 'CodeEntry (:doc |)
+          :code $ quote $ defn phlox-child (k node)
+            assert-type ([] k node) (Tuple phlox.schema/PhloxChildKey phlox.schema/PhloxChild)
+          :examples $ []
+          :schema $ quote $ Fn phlox.schema/PhloxChildKey phlox.schema/PhloxChild
+            -> $ Tuple phlox.schema/PhloxChildKey phlox.schema/PhloxChild
+        'phlox-expr-tap $ %{} 'CodeEntry (:doc |)
+          :code $ quote $ defn phlox-expr-tap (code coord)
+            fn (e d!)
+              hint-fn $ Fn phlox.schema/PhloxPropValue phlox.schema/PhloxDispatch (-> Unit) (:features :io :js-ffi :state)
+              match e
+                (phlox.schema/PhloxHostObject raw-ev)
+                  on-expr-click raw-ev code coord $ op->phlox-dispatch d!
+                _ &unit
+              , &unit
+          :examples $ []
+          :schema $ quote $ Fn (List CirruNode) (List Number)
+            -> $ Fn phlox.schema/PhloxPropValue phlox.schema/PhloxDispatch (-> Unit) (:features :io :js-ffi :state)
+        'phlox-key-event $ %{} 'CodeEntry (:doc |)
+          :code $ quote $ defn phlox-key-event (m)
+            let
+                key $ match (get m :key)
+                  (:some v)
+                    match v
+                      (String s) s
+                      _ |
+                  (:none) |
+                key-code $ match (get m :key-code)
+                  (:some v)
+                    match v
+                      (Number n) n
+                      _ 0
+                  (:none) 0
+                meta? $ match (get m :meta?)
+                  (:some v)
+                    match v
+                      (Bool b) b
+                      _ false
+                  (:none) false
+                ctrl? $ match (get m :ctrl?)
+                  (:some v)
+                    match v
+                      (Bool b) b
+                      _ false
+                  (:none) false
+                shift? $ match (get m :shift?)
+                  (:some v)
+                    match v
+                      (Bool b) b
+                      _ false
+                  (:none) false
+              schema/KeyEvent :key key :key-code key-code :meta? meta? :ctrl? ctrl? :shift? shift?
+          :examples $ []
+          :schema $ quote $ Fn (Map phlox.schema/PhloxChildKey phlox.schema/PhloxPropValue) (-> schema/KeyEvent)
         'pick-leaf-color $ %{} 'CodeEntry (:doc |)
           :code $ quote $ defn pick-leaf-color (s head?)
             let
@@ -1675,6 +1835,18 @@
                 true $ hslx 190 50 50
           :examples $ []
           :schema $ quote $ Fn String Bool (-> Number) (:features :js-ffi)
+        'prompt-with-dispatch! $ %{} 'CodeEntry (:doc |)
+          :code $ quote $ defn prompt-with-dispatch! (position options on-submit)
+            prompt-at! position options $ fn (content)
+              hint-fn $ Fn String $ -> Unit
+              .?!then (js/Promise.resolve content) on-submit
+              , &unit
+          :examples $ []
+          :schema $ quote $ Fn (List Number) (Map Tag V)
+            Fn String (-> Unit) (:features :io :js-ffi :state)
+            -> Unit
+            :generics V
+            :features :io :js-ffi :state
         'shape-focus $ %{} 'CodeEntry (:doc |)
           :code $ quote $ def shape-focus
             circle $ {}
@@ -1714,7 +1886,8 @@
         'wrap-block-expr $ %{} 'CodeEntry (:doc |)
           :code $ quote $ defn wrap-block-expr (xs coord focus)
             loop
-                acc $ []
+                acc $ assert-type ([])
+                  List $ Tuple phlox.schema/PhloxChildKey phlox.schema/PhloxChild
                 ys xs
                 x-position 0
                 y-stack 0
@@ -1723,7 +1896,7 @@
                 winding-x None
                 prev-leaf? false
               hint-fn $ Fn
-                List $ List Dynamic
+                List $ Tuple phlox.schema/PhloxChildKey phlox.schema/PhloxChild
                 List CirruNode
                 , Number Number Number Number (Option Number) Bool (-> LayoutInfo) (:features :js-ffi)
               if (empty? ys)
@@ -1741,12 +1914,7 @@
                         :pivot $ [] dot-radius dot-radius
                         :alpha 1
                         :fill $ hslx 120 100 70
-                        :on $ {} $ :pointertap
-                          fn (e d!)
-                            hint-fn $ Fn phlox.core/PixiPointerEventHost
-                              Fn schema/Op $ -> Unit
-                              -> Unit
-                            on-expr-click e xs coord d!
+                        :on $ {} $ :pointertap (phlox-expr-tap xs coord)
                       if focused? shape-focus $ container $ {}
                       create-list :container ({}) acc
                   , :width x-position :y-stack y-stack :winding-x winding-x
@@ -1765,7 +1933,7 @@
                       tree $ info :tree
                       offset $ + x-position leaf-gap
                     recur
-                      conj acc $ [] idx $ container
+                      conj acc $ phlox-child idx $ container
                         {} $ :position $ [] offset
                           * (dec y-stack) line-height
                         , tree
@@ -1800,7 +1968,7 @@
                           , y-stack $ inc y-stack
                         , y-stack
                     recur
-                      conj acc $ [] idx $ container
+                      conj acc $ phlox-child idx $ container
                         {} $ :position $ [] leaf-gap (* next-y-stack line-height)
                         , tree
                           ; text $ {}
@@ -1822,7 +1990,8 @@
         'wrap-expr-with-linear $ %{} 'CodeEntry (:doc |)
           :code $ quote $ defn wrap-expr-with-linear (xs coord focus parent-winding-okay? smaller? acc-x)
             loop
-                acc $ []
+                acc $ assert-type ([])
+                  List $ Tuple phlox.schema/PhloxChildKey phlox.schema/PhloxChild
                 ys xs
                 x-position leaf-gap
                 y-stack 1
@@ -1832,7 +2001,7 @@
                 winding-okay? parent-winding-okay?
                 winding-x None
               hint-fn $ Fn
-                List $ List Dynamic
+                List $ Tuple phlox.schema/PhloxChildKey phlox.schema/PhloxChild
                 List CirruNode
                 , Number Number Number Number Number Bool (Option Number) (-> LayoutInfo) (:features :js-ffi)
               if (empty? ys)
@@ -1846,14 +2015,7 @@
                         :points $ [] ([] 0 0) ([] x-position 0)
                       if smaller?
                         container $ {}
-                        circle $ merge base-dot $ {}
-                          :fill $ hslx 10 60 50
-                          :on $ {} $ :pointertap
-                            fn (e d!)
-                              hint-fn $ Fn phlox.core/PixiPointerEventHost
-                                Fn schema/Op $ -> Unit
-                                -> Unit
-                              on-expr-click e xs coord d!
+                        circle $ dot-props (hslx 10 60 50) (phlox-expr-tap xs coord)
                       if
                         and focused? $ not smaller?
                         , shape-focus $ container $ {}
@@ -1869,7 +2031,7 @@
                           width $ info :width
                           tree $ info :tree
                         recur
-                          conj acc $ [] idx $ container
+                          conj acc $ phlox-child idx $ container
                             {} $ :position $ [] x-position 0
                             , tree
                           rest ys
@@ -1887,21 +2049,14 @@
                               info $ wrap-linear-expr children next-coord focus true
                               width $ info :width
                             recur
-                              conj acc $ [] idx $ container
+                              conj acc $ phlox-child idx $ container
                                 {} $ :position $ [] x-position 0
                                 polyline $ {}
                                   :style $ if focused? style-active-line style-shadow-line
                                   :position $ [] 0 0
                                   :points $ [] ([] 0 0)
                                     [] 0 $ * -1 line-height
-                                circle $ merge base-dot $ {}
-                                  :fill $ hslx 180 60 40
-                                  :on $ {} $ :pointertap
-                                    fn (e d!)
-                                      hint-fn $ Fn phlox.core/PixiPointerEventHost
-                                        Fn schema/Op $ -> Unit
-                                        -> Unit
-                                      on-expr-click e children next-coord d!
+                                circle $ dot-props (hslx 180 60 40) (phlox-expr-tap children next-coord)
                                 if focused? shape-focus $ container $ {}
                                 container
                                   {} $ :position $ [] 0 (* -1 line-height)
@@ -1918,21 +2073,14 @@
                               info $ wrap-linear-expr children next-coord focus true
                               width $ info :width
                             recur
-                              conj acc $ [] idx $ container
+                              conj acc $ phlox-child idx $ container
                                 {} $ :position $ [] x-position 0
                                 polyline $ {}
                                   :style $ if focused? style-active-line style-shadow-line
                                   :position $ [] 0 0
                                   :points $ [] ([] 0 0)
                                     [] 0 $ * y-stack line-height
-                                circle $ merge base-dot $ {}
-                                  :fill $ hslx 160 100 30
-                                  :on $ {} $ :pointertap
-                                    fn (e d!)
-                                      hint-fn $ Fn phlox.core/PixiPointerEventHost
-                                        Fn schema/Op $ -> Unit
-                                        -> Unit
-                                      on-expr-click e children next-coord d!
+                                circle $ dot-props (hslx 160 100 30) (phlox-expr-tap children next-coord)
                                 if (= next-coord focus) shape-focus $ container $ {}
                                 container
                                   {} $ :position $ [] 0 (* y-stack line-height)
@@ -1949,7 +2097,7 @@
                               info $ wrap-linear-expr children next-coord focus false
                               width $ info :width
                             recur
-                              conj acc $ [] idx $ container
+                              conj acc $ phlox-child idx $ container
                                 {} $ :position $ [] x-position 0
                                 info :tree
                               rest ys
@@ -1967,7 +2115,7 @@
                                 true $ wrap-block-expr children next-coord focus
                               width $ info :width
                             recur
-                              conj acc $ [] idx $ container
+                              conj acc $ phlox-child idx $ container
                                 {} $ :position $ [] x-position 0
                                 info :tree
                               rest ys
@@ -1990,7 +2138,7 @@
                                 true $ wrap-block-expr children next-coord focus
                               width $ info :width
                             recur
-                              conj acc $ [] idx $ let
+                              conj acc $ phlox-child idx $ let
                                   focused? $ = next-coord focus
                                 container
                                   {} $ :position $ [] x-position 0
@@ -2002,14 +2150,7 @@
                                       [] (negate twist-distance) (* y-stack line-height)
                                       [] (negate twist-distance)
                                         * (inc y-stack) line-height
-                                  circle $ merge base-dot $ {}
-                                    :fill $ hslx 300 100 30
-                                    :on $ {} $ :pointertap
-                                      fn (e d!)
-                                        hint-fn $ Fn phlox.core/PixiPointerEventHost
-                                          Fn schema/Op $ -> Unit
-                                          -> Unit
-                                        on-expr-click e children next-coord d!
+                                  circle $ dot-props (hslx 300 100 30) (phlox-expr-tap children next-coord)
                                   if focused? shape-focus $ container $ {}
                                   container
                                     {} $ :position $ [] (negate twist-distance)
@@ -2029,7 +2170,7 @@
                                 true $ assoc (wrap-block-expr children next-coord focus) :width 0
                               width $ info :width
                             recur
-                              conj acc $ [] idx $ let
+                              conj acc $ phlox-child idx $ let
                                   focused? $ = next-coord focus
                                 container
                                   {} $ :position $ [] x-position 0
@@ -2038,14 +2179,7 @@
                                     :position $ [] 0 0
                                     :points $ [] ([] 0 0)
                                       [] 0 $ * y-stack line-height
-                                  circle $ merge base-dot $ {}
-                                    :fill $ hslx 300 100 30
-                                    :on $ {} $ :pointertap
-                                      fn (e d!)
-                                        hint-fn $ Fn phlox.core/PixiPointerEventHost
-                                          Fn schema/Op $ -> Unit
-                                          -> Unit
-                                        on-expr-click e children next-coord d!
+                                  circle $ dot-props (hslx 300 100 30) (phlox-expr-tap children next-coord)
                                   if focused? shape-focus $ container $ {}
                                   container
                                     {} $ :position $ [] 0 (* y-stack line-height)
@@ -2057,7 +2191,7 @@
                               , y-stack-extend-x (inc idx) winding-okay? winding-x
                         true $ LayoutInfo :tree
                           create-list :container ({})
-                            conj acc $ [] idx $ comp-error ys
+                            conj acc $ phlox-child idx $ comp-error ys
                           , :width x-position :y-stack y-stack :winding-x None
           :examples $ []
           :schema $ quote $ Fn (List CirruNode) (List Number) (List Number) Bool Bool Number (-> LayoutInfo) (:features :js-ffi :state)
@@ -2077,20 +2211,21 @@
                       :color $ hslx 60 80 100
                     :on $ {} $ :pointertap
                       fn (e d!)
-                        hint-fn $ Fn phlox.core/PixiPointerEventHost
-                          Fn schema/Op $ -> Unit
-                          -> Unit
-                          :features :js-ffi
-                        if
-                          or
-                            decode-map-as (.-metaKey e) 'Bool
-                            decode-map-as (.-ctrlKey e) 'Bool
-                          prompt-at! (event-position e)
-                            {} (:initial s)
-                              :style $ {} $ :font-family code-font
-                            fn (content)
-                              d! $ app.schema/replace-node-op coord content
-                          d! $ app.schema/Op :focus-or-pick coord
+                        hint-fn $ Fn phlox.schema/PhloxPropValue phlox.schema/PhloxDispatch (-> Unit) (:features :io :js-ffi :state)
+                        match e
+                          (phlox.schema/PhloxHostObject raw-ev)
+                            if
+                              or
+                                decode-map-as (.-metaKey raw-ev) 'Bool
+                                decode-map-as (.-ctrlKey raw-ev) 'Bool
+                              prompt-with-dispatch! (event-position raw-ev)
+                                {} (:initial s)
+                                  :style $ {} $ :font-family code-font
+                                fn (content)
+                                  hint-fn $ Fn String (-> Unit) (:features :io :js-ffi :state)
+                                  (op->phlox-dispatch d!) (app.schema/replace-node-op coord content)
+                              (op->phlox-dispatch d!) (app.schema/Op :focus-or-pick coord)
+                          _ &unit
                         , &unit
                   if (= coord focus)
                     rect $ {}
@@ -2113,7 +2248,8 @@
         'wrap-linear-expr $ %{} 'CodeEntry (:doc |)
           :code $ quote $ defn wrap-linear-expr (xs coord focus smaller?)
             loop
-                acc $ []
+                acc $ assert-type ([])
+                  List $ Tuple phlox.schema/PhloxChildKey phlox.schema/PhloxChild
                 ys xs
                 x-position leaf-gap
                 y-stack 1
@@ -2129,14 +2265,7 @@
                         :points $ [] ([] 0 0) ([] x-position 0)
                       if smaller?
                         container $ {}
-                        circle $ merge base-dot $ {}
-                          :fill $ hslx 260 80 60
-                          :on $ {} $ :pointertap
-                            fn (e d!)
-                              hint-fn $ Fn phlox.core/PixiPointerEventHost
-                                Fn schema/Op $ -> Unit
-                                -> Unit
-                              on-expr-click e xs coord d!
+                        circle $ dot-props (hslx 260 80 60) (phlox-expr-tap xs coord)
                       if
                         and focused? $ not smaller?
                         , shape-focus $ container $ {}
@@ -2154,7 +2283,7 @@
                     width $ info :width
                     tree $ info :tree
                   recur
-                    conj acc $ [] idx $ container
+                    conj acc $ phlox-child idx $ container
                       {} $ :position $ [] x-position 0
                       , tree
                     rest ys
@@ -2195,7 +2324,9 @@
             Fn respo.schema/RespoEvent
               Fn app.schema/Op $ -> Unit
               -> Unit
+              :features :io :js-ffi :state
             -> respo.schema/Component
+            :features :io :state
         'effect-listen-keyboard $ %{} 'CodeEntry (:doc |)
           :code $ quote $ defeffect effect-listen-keyboard () (action el at?)
             let
@@ -2234,141 +2365,163 @@
         'comp-files-entry $ %{} 'CodeEntry (:doc |)
           :code $ quote $ defcomp comp-files-entry (cursor state files on-close)
             let
-                typed-files files
-                selected-ns $ get state :ns
+                selected-ns $ match (get state :ns)
+                  (:some v)
+                    match v
+                      (String s) (Some s)
+                      _ None
+                  (:none) None
               div
                 {} $ :class-name $ str-spaced css/expand css/row
                 list->
                   {} $ :class-name css/expand
-                  -> (keys typed-files) &set:to-list sort $ map $ fn (ns)
+                  -> (keys files) &set:to-list sort $ map $ fn (ns)
                     [] ns $ div
                       {} (:class-name css-hover-entry)
-                        :style $ merge $ if
+                        :style $ if
                           = selected-ns $ Some ns
                           {} $ :background-color $ hsl 0 0 100
                           {}
                         :on-click $ fn (e d!)
-                          d! $ :: :states cursor $ assoc state :ns ns
-                      <> $ str ns
+                          hint-fn $ Fn respo.schema/RespoEvent
+                            Fn schema/Op (-> Unit) (:features :io :state)
+                            -> Unit
+                            :features :io :state
+                          d! $ app.schema/Op :states cursor $ assoc state :ns ns
+                      <> ns
                 space-x 8
-                if-let
-                  ns $ get state :ns
-                  if-let
-                    file $ get typed-files $ str ns
-                    let
-                        defs0 $
-                          get (schema/entry-fields file) :defs
-                          , .unwrap-or $ {}
-                        defs $ decode-map-as defs0 $ Map String Dynamic
-                      div
-                        {} $ :class-name css/expand
-                        div
-                          {}
-                            :style $ {} $ :cursor :pointer
-                            :on-click $ fn (e d!)
-                              d! $ app.schema/Op :def-path $ decode-map-as ([] ns :ns) (List app.schema/DefinitionPathPart)
-                          <> (str ns)
-                            {} $ :font-family ui/font-code
-                        space-y 8
-                        list-> ({})
-                          -> defs keys &set:to-list sort $ map $ fn (def-name)
-                            [] def-name $ div
-                              {} (:class-name css-hover-entry)
-                                :style $ merge $ {} (:font-family ui/font-code) (:cursor :pointer) (:line-height 2) (:padding "|0 8px")
+                match selected-ns
+                  (:none) (<> |)
+                  (:some ns)
+                    match (get files ns)
+                      (:none) (<> |)
+                      (:some file)
+                        let
+                            defs $ :defs file
+                          div
+                            {} $ :class-name css/expand
+                            div
+                              {}
+                                :style $ {} $ :cursor :pointer
                                 :on-click $ fn (e d!)
                                   hint-fn $ Fn respo.schema/RespoEvent
-                                    Fn schema/Op $ -> Unit
+                                    Fn schema/Op (-> Unit) (:features :io :state)
                                     -> Unit
-                                  d! $ app.schema/Op :def-path $ decode-map-as ([] ns :defs def-name) (List app.schema/DefinitionPathPart)
-                                  on-close d!
-                              <> $ str def-name
-                    <> |
-                  <> |
+                                    :features :io :state
+                                  d! $ app.schema/Op :def-path $ assert-type ([] ns :ns) (List schema/DefinitionPathPart)
+                              <> ns $ {} $ :font-family ui/font-code
+                            space-y 8
+                            list-> ({})
+                              -> defs keys &set:to-list sort $ map $ fn (def-name)
+                                [] def-name $ div
+                                  {} (:class-name css-hover-entry)
+                                    :style $ {} (:font-family ui/font-code) (:cursor :pointer) (:line-height 2) (:padding "|0 8px")
+                                    :on-click $ fn (e d!)
+                                      hint-fn $ Fn respo.schema/RespoEvent
+                                        Fn schema/Op (-> Unit) (:features :io :state)
+                                        -> Unit
+                                        :features :io :state
+                                      d! $ app.schema/Op :def-path $ assert-type ([] ns :defs def-name) (List schema/DefinitionPathPart)
+                                      on-close d!
+                                  <> def-name
           :examples $ []
-          :schema $ quote $ Fn (List Dynamic) (Map Tag Dynamic) (Map String Dynamic)
+          :schema $ quote $ Fn (List respo.schema/CoordKey) respo.schema/States (Map String schema/FileEntry)
             Fn
-              Fn schema/Op $ -> Unit
+              Fn schema/Op (-> Unit) (:features :io :state)
               -> Unit
+              :features :io :state
             -> respo.schema/Component
         'comp-menu $ %{} 'CodeEntry (:doc |)
           :code $ quote $ defcomp comp-menu (states files on-close)
             let
-                cursor $ decode-map-as
-                  .unwrap-or (get states :cursor) ([])
-                  List respo.schema/CoordKey
-                state $ decode-map-as
-                  .unwrap-or (get states :data)
-                    {} (:ns nil) (:query |) (:select-idx 0)
-                  Map Tag Dynamic
-                query $ decode-map-as
-                  .unwrap-or (get state :query) |
-                  , 'String
-                select-idx $ decode-map-as
-                  .unwrap-or (get state :select-idx) 0
-                  , 'Number
+                cursor $ read-cursor states
+                default-state $ assert-type
+                  {} (:query |) (:select-idx 0)
+                  , respo.schema/States
+                state $ read-state-map states default-state
+                query $ match (get state :query)
+                  (:some v)
+                    match v
+                      (String s) s
+                      _ |
+                  (:none) |
+                select-idx $ match (get state :select-idx)
+                  (:some v)
+                    match v
+                      (Number n) n
+                      _ 0
+                  (:none) 0
                 entries $ search-entries files query
               [] (effect-focus |#query-box)
                 div
                   {} $ :class-name $ str-spaced css/column css-menu
                   div
                     {} $ :class-name css/row-parted
-                    input $ {} (:id |query-box) (:class-name css-query-box) (:value query)
+                    input $ {} (:id |query-box) (:class-name css-query-box) (:value query) (:autofocus true)
                       :on-input $ fn (e d!)
-                        d! $ :: :states cursor $ merge state
-                          {}
-                            :query $ str $
-                              app.schema/event-field e :value
-                              , .unwrap-or |
-                            :select-idx 0
-                      :autofocus true
+                        hint-fn $ Fn respo.schema/RespoEvent
+                          Fn schema/Op (-> Unit) (:features :io :state)
+                          -> Unit
+                          :features :io :state
+                        d! $ app.schema/Op :states cursor $ -> state
+                          assoc :query $ respo.core/event-value e
+                          assoc :select-idx 0
                       :on-keydown $ fn (e d!)
                         hint-fn $ Fn respo.schema/RespoEvent
-                          Fn schema/Op $ -> Unit
+                          Fn schema/Op (-> Unit) (:features :io :state)
                           -> Unit
-                        match
-                            app.schema/event-field e :key
-                            , .unwrap-or |
-                          |ArrowDown $ d! $ :: :states cursor
-                            assoc state :select-idx $ if
-                              >= (inc select-idx) (count entries)
-                              , select-idx $ inc select-idx
-                          |ArrowUp $ d! $ :: :states cursor
-                            assoc state :select-idx $ if (> select-idx 0) (dec select-idx) 0
-                          |Enter $ if-let
-                            target $ get entries select-idx
-                            do
-                              d! $ app.schema/Op :def-path $ decode-map-as target (List app.schema/DefinitionPathPart)
-                              on-close d!
-                              d! $ :: :states cursor $ assoc state :query |
-                          |Escape $ on-close d!
-                          _ &unit
+                          :features :io :state
+                        let
+                            info $ respo.core/keyboard-info e
+                          match (:key info)
+                            |ArrowDown $ d! $ app.schema/Op :states cursor
+                              assoc state :select-idx $ if
+                                >= (inc select-idx) (count entries)
+                                , select-idx $ inc select-idx
+                            |ArrowUp $ d! $ app.schema/Op :states cursor
+                              assoc state :select-idx $ if (> select-idx 0) (dec select-idx) 0
+                            |Enter $ match (get entries select-idx)
+                              (:some target)
+                                do
+                                  d! $ app.schema/Op :def-path target
+                                  on-close d!
+                                  d! $ app.schema/Op :states cursor $ assoc state :query |
+                              (:none) &unit
+                            |Escape $ on-close d!
+                            _ &unit
                         , &unit
                     a $ {} (:inner-text "|×")
                       :style $ merge ui/link $ {} (:font-size 24) (:font-weight 100) (:text-decoration :none)
                         :color $ hsl 0 100 30
                       :on-click $ fn (e d!)
                         hint-fn $ Fn respo.schema/RespoEvent
-                          Fn schema/Op $ -> Unit
+                          Fn schema/Op (-> Unit) (:features :io :state)
                           -> Unit
+                          :features :io :state
                         on-close d!
                   space-y 8
                   if (blank? query) (comp-files-entry cursor state files on-close) (comp-search-entry cursor state entries select-idx on-close)
           :examples $ []
-          :schema $ quote $ Fn (Map Dynamic Dynamic) (Map String Dynamic)
+          :schema $ quote $ Fn respo.schema/States (Map String schema/FileEntry)
             Fn
-              Fn schema/Op $ -> Unit
+              Fn schema/Op (-> Unit) (:features :io :state)
               -> Unit
+              :features :io :state
             -> respo.schema/Component
         'comp-navbar $ %{} 'CodeEntry (:doc |)
           :code $ quote $ defcomp comp-navbar (store states)
             let
-                cursor $ decode-map-as
-                  .unwrap-or (get states :cursor) ([])
-                  List respo.schema/CoordKey
-                state $ decode-map-as
-                    get states :data
-                    , .unwrap-or $ {} $ :menu? true
-                  Map Tag Dynamic
+                cursor $ read-cursor states
+                default-state $ assert-type
+                  {} $ :menu? true
+                  , respo.schema/States
+                state $ read-state-map states default-state
+                menu? $ match (get state :menu?)
+                  (:some v)
+                    match v
+                      (Bool b) b
+                      _ false
+                  (:none) false
                 command-plugin $ use-modal (>> states :command-modal)
                   {}
                     :style $ {} $ :max-width |80vw
@@ -2380,18 +2533,11 @@
                           Fn schema/Op $ -> Unit
                           -> Unit
                         -> respo.schema/Component
+                        :features :io :js-ffi :state
                       comp-command (>> states :command) store on-close
-                editor $ decode-map-as
-                    get store :editor
-                    , .unwrap-or $ {}
-                  Map Tag Dynamic
-                router $ decode-map-as
-                    get store :router
-                    , .unwrap-or $ {}
-                  Map Tag Dynamic
-                warning $ match (app.schema/event-field store :warning)
-                  (:some value) (decode-map-as value 'String)
-                  (:none) |
+                editor $ :editor store
+                router $ :router store
+                warning $ .unwrap-or (:warning store) |
               div ({})
                 div
                   {} $ :class-name $ str-spaced css/row-parted css-navbar
@@ -2403,34 +2549,22 @@
                       hint-fn $ Fn respo.schema/RespoEvent
                         Fn schema/Op $ -> Unit
                         -> Unit
-                      d! $ :: :states cursor $ assoc state :menu? true
-                      d! $ app.schema/Op :router $ {} (:name :editor)
-                      match (app.schema/event-field e :event)
-                        (:some event) (.!preventDefault event)
-                        (:none) &unit
+                        :features :io :js-ffi :state
+                      d! $ app.schema/Op :states cursor $ assoc state :menu? true
+                      d! $ app.schema/Op :router $ app.schema/RouterState :name :editor :data None
+                      (:event e) .prevent-default!
                       , &unit
                   div ({})
                     if
-                      not $ identical?
-                          get store :files
-                          , .unwrap-or $ {}
-                        (get store :saved-files) .unwrap-or $ {}
+                      not $ identical? (:files store) (:saved-files store)
                       Some $ a $ {} (:inner-text |Save)
                         :class-name $ str-spaced css/link css/font-fancy
                         :on-click $ fn (e d!)
                           hint-fn $ Fn respo.schema/RespoEvent
                             Fn schema/Op $ -> Unit
                             -> Unit
-                          on-save
-                            decode-map-as
-                                get store :files
-                                , .unwrap-or $ {}
-                              Map String Dynamic
-                            decode-map-as
-                                get store :saved-files
-                                , .unwrap-or $ {}
-                              Map String Dynamic
-                            , d!
+                            :features :io :js-ffi :state
+                          on-save (:files store) (:saved-files store) d!
                       , None
                     space-x 8
                     a $ {} (:inner-text |Command)
@@ -2439,20 +2573,19 @@
                         hint-fn $ Fn respo.schema/RespoEvent
                           Fn schema/Op $ -> Unit
                           -> Unit
+                          :features :io :state
                         .show command-plugin d!
                         , &unit
-                if
-                  decode-map-as
-                      get state :menu?
-                      , .unwrap-or false
-                    , 'Bool
+                if menu?
                   Some $ let
                       menu $ >> states :menu
-                      files $ decode-map-as
-                        .unwrap-or (get store :files) ({})
-                        Map String Dynamic
-                    respo.memo/memo-comp-by :header comp-menu menu files $ fn (d!)
-                      d! $ :: :states cursor $ assoc state :menu? false
+                    respo.memo/memo-comp-by :header comp-menu menu (:files store)
+                      fn (d!)
+                        hint-fn $ Fn
+                          Fn schema/Op (-> Unit) (:features :io :state)
+                          -> Unit
+                          :features :io :state
+                        d! $ app.schema/Op :states cursor $ assoc state :menu? false
                   , None
                 if
                   not $ blank? warning
@@ -2472,81 +2605,39 @@
                         hint-fn $ Fn respo.schema/RespoEvent
                           Fn schema/Op $ -> Unit
                           -> Unit
+                          :features :io :js-ffi :state
                         load-files! d! true
                         , &unit
                   , None
                 if
                   and
-                    &= :editor $
-                      get router :name
-                      , .unwrap-or :editor
-                    not $ decode-map-as
-                        get state :menu?
-                        , .unwrap-or false
-                      , 'Bool
-                  Some $ comp-stack
-                    decode-map-as
-                        get editor :stack
-                        , .unwrap-or $ []
-                      List $ List Dynamic
-                    decode-map-as
-                        get editor :pointer
-                        , .unwrap-or 0
-                      , 'Number
+                    = :editor $ :name router
+                    not menu?
+                  Some $ comp-stack (:stack editor) (:pointer editor)
                   , None
-                if
-                  decode-map-as
-                      get editor :picker-mode?
-                      , .unwrap-or false
-                    , 'Bool
+                if (:picker-mode? editor)
                   Some $ comp-picker-mode
                   , None
                 comp-key-event $ fn (e d!)
                   hint-fn $ Fn respo.schema/RespoEvent
                     Fn schema/Op $ -> Unit
                     -> Unit
-                  cond
-                      and
-                        or
-                          decode-map-as
-                              app.schema/event-field e :meta?
-                              , .unwrap-or false
-                            , 'Bool
-                          decode-map-as
-                              app.schema/event-field e :ctrl?
-                              , .unwrap-or false
-                            , 'Bool
-                        = |p $ decode-map-as
-                            app.schema/event-field e :key
-                            , .unwrap-or |
-                          , 'String
-                      if
-                        decode-map-as
-                            app.schema/event-field e :shift?
-                            , .unwrap-or false
-                          , 'Bool
-                        .show command-plugin d!
-                        d! $ :: :states cursor $ assoc state :menu?
-                          not $ decode-map-as
-                              get state :menu?
-                              , .unwrap-or false
-                            , 'Bool
-                    (and (or (decode-map-as ((app.schema/event-field e :meta?) .unwrap-or false) 'Bool) (decode-map-as ((app.schema/event-field e :ctrl?) .unwrap-or false) 'Bool)) (= |s (decode-map-as ((app.schema/event-field e :key) .unwrap-or |) 'String)))
-                      on-save
-                        decode-map-as
-                            get store :files
-                            , .unwrap-or $ {}
-                          Map String Dynamic
-                        decode-map-as
-                            get store :saved-files
-                            , .unwrap-or $ {}
-                          Map String Dynamic
-                        , d!
-                    true &unit
+                    :features :io :js-ffi :state
+                  let
+                      info $ respo.core/keyboard-info e
+                      meta? $ or (:meta? info) (:ctrl? info)
+                      k $ :key info
+                    cond
+                        and meta? $ = |p k
+                        if (:shift? info) (.show command-plugin d!)
+                          d! $ app.schema/Op :states cursor $ assoc state :menu? (not menu?)
+                      (and meta? (= |s k))
+                        on-save (:files store) (:saved-files store) d!
+                      true &unit
                   , &unit
                 .render command-plugin
           :examples $ []
-          :schema $ quote $ Fn (Map Tag Dynamic) (Map Dynamic Dynamic) (-> respo.schema/Component) (:features :io :js-ffi :state)
+          :schema $ quote $ Fn schema/Store respo.schema/States (-> respo.schema/Component) (:features :io :js-ffi :state)
         'comp-picker-mode $ %{} 'CodeEntry (:doc |)
           :code $ quote $ defcomp comp-picker-mode ()
             div
@@ -2555,64 +2646,67 @@
                   :border $ str "|2px solid " $ hsl 180 30 60
                   :background-color $ hsl 120 80 80
                 :on-click $ fn (e d!)
+                  hint-fn $ Fn respo.schema/RespoEvent
+                    Fn schema/Op (-> Unit) (:features :io :state)
+                    -> Unit
+                    :features :io :state
                   d! $ app.schema/Op :picker-mode false
               <> "|Picker Mode"
               comp-key-event $ fn (e d!)
-                if
-                  = |Escape $ decode-map-as
-                      app.schema/event-field e :key
-                      , .unwrap-or |
-                    , 'String
-                  d! $ app.schema/Op :picker-mode false
-                  , &unit
+                hint-fn $ Fn respo.schema/RespoEvent
+                  Fn schema/Op $ -> Unit
+                  -> Unit
+                let
+                    info $ respo.core/keyboard-info e
+                  if
+                    = |Escape $ :key info
+                    d! $ app.schema/Op :picker-mode false
+                    , &unit
           :examples $ []
-          :schema $ quote $ Fn (-> respo.schema/Component)
+          :schema $ quote $ Fn (-> respo.schema/Component) (:features :io :state)
         'comp-search-entry $ %{} 'CodeEntry (:doc |)
           :code $ quote $ defcomp comp-search-entry (cursor state entries selected-idx on-close)
-            let
-                style-base $ assert-type ui/expand $ Map Tag Dynamic
-                typed-entries entries
-              list->
-                {} $ :style $ merge style-base
-                -> typed-entries $ map-indexed $ fn (idx entry)
-                  let
-                      style-selected $ assert-type
-                        if (= idx selected-idx)
-                          {} $ :background-color $ hsl 0 0 100
-                          {}
-                        Map Tag Dynamic
-                    [] (str entry)
-                      div
-                        {} (:class-name css-hover-entry)
-                          :style $ merge
-                            {} (:line-height 2) (:font-family ui/font-code) (:cursor :pointer) (:padding "|0 8px")
-                            , style-selected
-                          :on-click $ fn (e d!)
-                            hint-fn $ Fn respo.schema/RespoEvent
-                              Fn schema/Op $ -> Unit
-                              -> Unit
-                            d! $ app.schema/Op :def-path entry
-                            on-close d!
-                            d! $ :: :states cursor $ assoc state :query |
-                        if
-                          = 2 $ count entry
-                          <> $ str
+            list->
+              {} $ :style ui/expand
+              -> entries $ map-indexed $ fn (idx entry)
+                let
+                    style-selected $ if (= idx selected-idx)
+                      {} $ :background-color $ hsl 0 0 100
+                      {}
+                  [] (str entry)
+                    div
+                      {} (:class-name css-hover-entry)
+                        :style $ merge
+                          {} (:line-height 2) (:font-family ui/font-code) (:cursor :pointer) (:padding "|0 8px")
+                          , style-selected
+                        :on-click $ fn (e d!)
+                          hint-fn $ Fn respo.schema/RespoEvent
+                            Fn schema/Op (-> Unit) (:features :io :state)
+                            -> Unit
+                            :features :io :state
+                          d! $ app.schema/Op :def-path entry
+                          on-close d!
+                          d! $ app.schema/Op :states cursor $ assoc state :query |
+                      if
+                        = 2 $ count entry
+                        <> $ str
+                          path-part-text $ first entry
+                          , "| :ns"
+                        div ({})
+                          <> $ path-part-text $ last entry
+                          space-x 8
+                          <>
                             path-part-text $ first entry
-                            , "| :ns"
-                          div ({})
-                            <> $ path-part-text $ last entry
-                            space-x 8
-                            <>
-                              path-part-text $ first entry
-                              {} (:font-size 10)
-                                :color $ hsl 0 0 70
+                            {} (:font-size 10)
+                              :color $ hsl 0 0 70
           :examples $ []
-          :schema $ quote $ Fn (List respo.schema/CoordKey) (Map Tag Dynamic)
+          :schema $ quote $ Fn (List respo.schema/CoordKey) respo.schema/States
             List $ List schema/DefinitionPathPart
             , Number
               Fn
-                Fn schema/Op $ -> Unit
+                Fn schema/Op (-> Unit) (:features :io :state)
                 -> Unit
+                :features :io :state
               -> respo.schema/Component
         'css-menu $ %{} 'CodeEntry (:doc |)
           :code $ quote $ defstyle css-menu
@@ -2635,7 +2729,7 @@
         'css-query-box $ %{} 'CodeEntry (:doc |)
           :code $ quote $ defstyle css-query-box
             {} $ |& $ merge ui/input
-              {} (:background-color :transparent) (:font-family ui/font-code) (:color :white)
+              {} (:background-color |transparent) (:font-family ui/font-code) (:color |white)
           :examples $ []
           :schema $ quote String
         'effect-focus $ %{} 'CodeEntry (:doc |)
@@ -2658,67 +2752,91 @@
               assert= | $ path-part-text None
               assert= |app.demo $ path-part-text $ Some |app.demo
               assert= |:defs $ path-part-text $ Some :defs
+        'read-cursor $ %{} 'CodeEntry (:doc |)
+          :code $ quote $ defn read-cursor (states)
+            match (get states :cursor)
+              (:some v)
+                match v
+                  (List xs)
+                    foldl xs
+                      assert-type ([]) (List respo.schema/CoordKey)
+                      fn (acc item)
+                        hint-fn $ Fn (List respo.schema/CoordKey) respo.schema/StateValue $ -> (List respo.schema/CoordKey)
+                        match item
+                          (Tag t) (append acc t)
+                          (String s) (append acc s)
+                          (Number n) (append acc n)
+                          _ acc
+                  _ $ assert-type ([]) (List respo.schema/CoordKey)
+              (:none)
+                assert-type ([]) (List respo.schema/CoordKey)
+          :examples $ []
+          :schema $ quote $ Fn respo.schema/States
+            -> $ List respo.schema/CoordKey
+        'read-state-map $ %{} 'CodeEntry (:doc |)
+          :code $ quote $ defn read-state-map (states fallback)
+            match (get states :data)
+              (:some v)
+                match v
+                  (Map m) m
+                  _ fallback
+              (:none) fallback
+          :examples $ []
+          :schema $ quote $ Fn respo.schema/States respo.schema/States (-> respo.schema/States)
         'search-entries $ %{} 'CodeEntry (:doc |)
           :code $ quote $ defn search-entries (files query)
             let
                 queries $ split query "| "
                 entries $ mapcat (&map:to-list files)
                   fn (pair)
-                    hint-fn $ Fn (Tuple String Dynamic)
+                    hint-fn $ Fn (Tuple String schema/FileEntry)
                       -> $ List $ List schema/DefinitionPathPart
-                    let
-                        ns $ decode-map-as (nth pair 0) 'String
-                        file $ nth pair 1
-                        defs $ decode-map-as
-                          .unwrap-or
-                            get (schema/entry-fields file) :defs
-                            {}
-                          Map String Dynamic
+                    let[] (ns file) pair $ let
+                        defs $ :defs file
                       concat
                         [] $ assert-type ([] ns :ns) (List schema/DefinitionPathPart)
                         map
                           sort $ &set:to-list $ keys defs
                           fn (name)
                             hint-fn $ Fn String $ -> (List schema/DefinitionPathPart)
-                            [] ns :defs name
+                            assert-type ([] ns :defs name) (List schema/DefinitionPathPart)
               concat
                 filter entries $ fn (path)
                   and
                     = 3 $ count path
                     every? queries $ fn (part)
                       includes?
-                        decode-map-as
-                          .unwrap $ nth path 2
-                          , 'String
+                        path-part-text $ nth path 2
                         , part
                 filter entries $ fn (path)
                   and
                     = 2 $ count path
                     every? queries $ fn (part)
                       includes?
-                        decode-map-as
-                          .unwrap $ nth path 0
-                          , 'String
+                        path-part-text $ nth path 0
                         , part
           :examples $ []
-          :schema $ quote $ Fn (Map String Dynamic) String
+          :schema $ quote $ Fn (Map String schema/FileEntry) String
             -> $ List $ List schema/DefinitionPathPart
           :tests $ [] $ %{} 'TestEntry (:name |snapshot-struct-paths-and-search)
             :code $ quote $ let
                 files $ {} $ |app.demo
-                  schema/FileEntry :ns
-                    schema/CodeEntry :doc | :code $ :: 'quote $ [] |ns |app.demo
-                    , :defs $ {}
-                      |beta $ schema/CodeEntry :doc | :code $ :: 'quote ([] |def |beta |1)
-                      |alpha $ schema/CodeEntry :doc | :code $ :: 'quote ([] |def |alpha |1)
+                  schema/empty-file-entry
+                    schema/empty-code-entry | $ [] |ns |app.demo
+                    {}
+                      |beta $ schema/empty-code-entry | $ [] |def |beta |1
+                      |alpha $ schema/empty-code-entry | $ [] |def |alpha |1
               assert=
-                [] ([] |app.demo :defs |alpha) ([] |app.demo :defs |beta) ([] |app.demo :ns)
+                []
+                  assert-type ([] |app.demo :defs |alpha) (List schema/DefinitionPathPart)
+                  assert-type ([] |app.demo :defs |beta) (List schema/DefinitionPathPart)
+                  assert-type ([] |app.demo :ns) (List schema/DefinitionPathPart)
                 search-entries files |
               assert=
-                [] $ [] |app.demo :defs |alpha
+                [] $ assert-type ([] |app.demo :defs |alpha) (List schema/DefinitionPathPart)
                 search-entries files "|al ph"
               assert=
-                [] $ [] |app.demo :ns
+                [] $ assert-type ([] |app.demo :ns) (List schema/DefinitionPathPart)
                 search-entries files |app
               assert= ([])
                 search-entries ({}) |
@@ -2748,80 +2866,69 @@
       :defs $ {} $ 'comp-stack
         %{} 'CodeEntry (:doc |)
           :code $ quote $ defcomp comp-stack (stack pointer)
-            let
-                column-style $ assert-type ui/column $ Map Tag Dynamic
-                typed-stack stack
-              div ({})
-                list->
-                  {} $ :style $ merge column-style
-                    {} (:position :absolute) (:opacity 0.8) (:top 32) (:left 8) (:z-index 0) (:align-items :flex-start) (:user-select :none)
-                  -> typed-stack $ map-indexed $ fn (idx frame)
-                    let
-                        selected-style $ assert-type
-                          if (= idx pointer)
-                            {} $ :background-color $ hsl 0 0 30
-                            {}
-                          Map Tag Dynamic
-                      [] idx $ div
-                        {} (:class-name css-hover-entry)
-                          :on-click $ fn (e d!)
-                            d! $ app.schema/Op :stack-pointer idx
-                          :style $ merge
-                            {} (:cursor :pointer) (:padding "|4px 8px") (:border-radius |6px)
-                            , selected-style
-                        match
-                          decode-map-as
-                              nth frame 1
-                              , .unwrap-or :unknown
-                            , 'Tag
-                          :ns $ <> $ str
-                              nth frame 0
-                              , .unwrap-or |
-                          :defs $ div
-                            {} $ :style $ merge column-style
-                            <>
-                              str
-                                  nth frame 0
-                                  , .unwrap-or |
-                                , |/
-                              {} (:font-size 10) (:line-height 1)
-                                :color $ hsl 0 0 60
-                            div ({})
-                              <>
-                                decode-map-as
-                                    nth frame 2
-                                    , .unwrap-or |
-                                  , 'String
-                                {} $ :color $ hsl 0 0 100
-                          _ $ <> (str "|Err: " frame)
-                            {} $ :color :red
-                comp-key-event $ fn (e d!)
+            div ({})
+              list->
+                {} $ :style $ merge ui/column
+                  {} (:position :absolute) (:opacity 0.8) (:top 32) (:left 8) (:z-index 0) (:align-items :flex-start) (:user-select :none)
+                -> stack $ map-indexed $ fn (idx frame)
                   let
-                      meta? $ or
-                        decode-map-as
-                            app.schema/event-field e :meta?
-                            , .unwrap-or false
-                          , 'Bool
-                        decode-map-as
-                            app.schema/event-field e :ctrl?
-                            , .unwrap-or false
-                          , 'Bool
-                      key $ decode-map-as
-                          app.schema/event-field e :key
-                          , .unwrap-or |
-                        , 'String
-                    cond
-                        and meta? $ = |k key
-                        d! $ app.schema/Op :pointer-shrink pointer
-                      (and meta? (= |j key))
-                        d! $ app.schema/Op :pointer-down pointer
-                      (and meta? (= |i key))
-                        d! $ app.schema/Op :pointer-up pointer
-                      true &unit
+                      selected-style $ if (= idx pointer)
+                        {} $ :background-color $ hsl 0 0 30
+                        {}
+                      part0 $ match (nth frame 0)
+                        (:some p) (app.schema/path-part-string p)
+                        (:none) |
+                      part2 $ match (nth frame 2)
+                        (:some p) (app.schema/path-part-string p)
+                        (:none) |
+                      kind $ match (nth frame 1)
+                        (:some p)
+                          match p
+                            (Tag t) t
+                            (String _) :unknown
+                        (:none) :unknown
+                    [] idx $ div
+                      {} (:class-name css-hover-entry)
+                        :on-click $ fn (e d!)
+                          hint-fn $ Fn respo.schema/RespoEvent
+                            Fn app.schema/Op (-> Unit) (:features :io :state)
+                            -> Unit
+                            :features :io :state
+                          d! $ app.schema/Op :stack-pointer idx
+                        :style $ merge
+                          {} (:cursor :pointer) (:padding "|4px 8px") (:border-radius |6px)
+                          , selected-style
+                      match kind
+                        :ns $ <> part0
+                        :defs $ div
+                          {} $ :style ui/column
+                          <> (str part0 |/)
+                            {} (:font-size 10) (:line-height 1)
+                              :color $ hsl 0 0 60
+                          div ({})
+                            <> part2 $ {} $ :color (hsl 0 0 100)
+                        _ $ <> (str "|Err: " frame)
+                          {} $ :color :red
+              comp-key-event $ fn (e d!)
+                hint-fn $ Fn respo.schema/RespoEvent
+                  Fn app.schema/Op $ -> Unit
+                  -> Unit
+                let
+                    info $ respo.core/keyboard-info e
+                    meta? $ or (:meta? info) (:ctrl? info)
+                    key $ :key info
+                  cond
+                      and meta? $ = |k key
+                      d! $ app.schema/Op :pointer-shrink pointer
+                    (and meta? (= |j key))
+                      d! $ app.schema/Op :pointer-down pointer
+                    (and meta? (= |i key))
+                      d! $ app.schema/Op :pointer-up pointer
+                    true &unit
           :examples $ []
           :schema $ quote $ Fn
-            List $ List Dynamic
-            , Number (-> respo.schema/Component)
+            List $ List app.schema/DefinitionPathPart
+            , Number (-> respo.schema/Component) (:features :io :state)
       :ns $ %{} 'NsEntry (:doc |)
         :code $ quote $ ns app.comp.stack
           :require (respo-ui.core :as ui)
@@ -2904,119 +3011,94 @@
         'comp-container $ %{} 'CodeEntry (:doc |)
           :code $ quote $ defcomp comp-container (store)
             let
-                states $ decode-map-as
-                    get store :states
-                    , .unwrap-or $ {}
-                  Map Dynamic Dynamic
-                editor $ decode-map-as
-                    get store :editor
-                    , .unwrap-or $ {}
-                  Map Tag Dynamic
-                focus $ decode-map-as
-                    get editor :focus
-                    , .unwrap-or $ []
-                  List Number
-                files $ decode-map-as
-                    get store :files
-                    , .unwrap-or $ {}
-                  Map String Dynamic
-                router $ decode-map-as
-                    get store :router
-                    , .unwrap-or $ {}
-                  Map Tag Dynamic
-                package-name $ decode-map-as
-                    get store :package
-                    , .unwrap-or |
-                  , 'String
-                deps-tree $ .unwrap-or (get store :deps-tree) ({})
-              match
-                  get router :name
-                  , .unwrap-or :editor
+                states $ :phlox-states store
+                editor $ :editor store
+                focus $ :focus editor
+                files $ :files store
+                router $ :router store
+                package-name $ :package store
+                deps-tree $ :deps-tree store
+              match (:name router)
                 :editor $ let
-                    def-path $ let
-                        value $ .unwrap-or
-                          app.schema/path-value editor $ [] :stack $ decode-map-as
-                            .unwrap-or (get editor :pointer) 0
-                            , 'Number
-                          []
-                      if (nil? value) ([]) value
-                    definition-path $ decode-map-as def-path $ List app.schema/DefinitionPathPart
-                    selected-entry $ if (empty? definition-path) None $ definition-at files definition-path
+                    def-path $ app.schema/current-def-path editor
+                    selected-entry $ if (empty? def-path) None $ app.schema/definition-at files def-path
                   match selected-entry
                     (:none)
                       text $ {} (:text "|No code selected")
                         :position $ [] -60 0
                         :style $ {} (:fill 0x66aaaa) (:font-size 20) (:font-family "|Josefin Sans")
-                    (:some entry)
-                      decode-map-as (respo.memo/memo-value-by :header comp-editor entry focus definition-path package-name) phlox.schema/PhloxElement
-                :deps-tree $ if (nil? deps-tree)
-                  text $ {} (:text "|tree is empty")
-                    :position $ [] 1 1
-                    :style $ {} (:fill |red) (:font-size 14) (:font-family |Hind)
-                  comp-deps-tree
-                    decode-map-as deps-tree $ Map (List String)
-                      List $ Tuple String String Tag
-                    decode-map-as
-                        app.schema/path-value store $ [] :configs :init-fn
-                        , .unwrap-or |
-                      , 'String
-                    , package-name
-                :deps-of $ if (nil? deps-tree)
-                  text $ {} (:text "|tree is empty")
-                    :position $ [] 1 1
-                    :style $ {} (:fill |red) (:font-size 14) (:font-family |Hind)
-                  comp-deps-of
-                    decode-map-as deps-tree $ Map (List String)
-                      List $ Tuple String String Tag
-                    decode-map-as
-                        .unwrap-or (get router :data) ([])
-                      List String
-                    , package-name
-                :call-tree $ if (nil? deps-tree)
-                  text $ {} (:text "|tree is empty")
-                    :position $ [] 1 1
-                    :style $ {} (:fill |red) (:font-size 14) (:font-family |Hind)
-                  comp-call-tree (>> states :call-tree)
-                    decode-map-as deps-tree $ Map (List String)
-                      List $ Tuple String String Tag
-                    decode-map-as
-                        .unwrap-or (get router :data) ([])
-                      List String
-                    , package-name
+                    (:some entry) (comp-editor entry focus def-path package-name)
+                :deps-tree $ match deps-tree
+                  (:none)
+                    text $ {} (:text "|tree is empty")
+                      :position $ [] 1 1
+                      :style $ {} (:fill |red) (:font-size 14) (:font-family |Hind)
+                  (:some tree)
+                    comp-deps-tree tree (str package-name |.main/main!) package-name
+                :deps-of $ match deps-tree
+                  (:none)
+                    text $ {} (:text "|tree is empty")
+                      :position $ [] 1 1
+                      :style $ {} (:fill |red) (:font-size 14) (:font-family |Hind)
+                  (:some tree)
+                    comp-deps-of tree
+                      .unwrap-or (:data router) ([])
+                      , package-name
+                :call-tree $ match deps-tree
+                  (:none)
+                    text $ {} (:text "|tree is empty")
+                      :position $ [] 1 1
+                      :style $ {} (:fill |red) (:font-size 14) (:font-family |Hind)
+                  (:some tree)
+                    comp-call-tree (>> states :call-tree) tree
+                      .unwrap-or (:data router) ([])
+                      , package-name
                 _ $ text $ {}
                   :text $ str "|Unknown router: " router
                   :position $ [] 1 1
                   :style $ {} (:fill |red) (:font-size 14) (:font-family |Hind)
           :examples $ []
-          :schema $ quote $ Fn (Map Tag Dynamic) (-> phlox.schema/PhloxElement) (:features :state) (:open :decode)
+          :schema $ quote $ Fn app.schema/Store (-> phlox.schema/PhloxElement) (:features :io :js-ffi :state)
         'comp-hint $ %{} 'CodeEntry (:doc |)
           :code $ quote $ defn comp-hint (states focus target)
             let
-                typed-states $ decode-map-as states $ Map Tag Dynamic
-                cursor $ .unwrap-or (get typed-states :cursor) ([])
-                state0 $ .unwrap-or (get typed-states :data)
-                  {} $ :p1 $ [] 400 -100
-                state $ decode-map-as state0 $ Map Tag Dynamic
-                position $ decode-map-as
-                  .unwrap-or (get state :p1) ([] 400 -100)
-                  List Number
+                cursor $ phlox.util/prop-cursor states
+                default-pos $ assert-type ([] 400 -100) (List phlox.schema/PhloxPropValue)
+                default-state $ assert-type
+                  {} $ :p1 default-pos
+                  Map phlox.schema/PhloxChildKey phlox.schema/PhloxPropValue
+                state $ phlox.util/prop-map-or states :data default-state
+                position $ match (get state :p1)
+                  (:some v) v
+                  (:none) default-pos
+                pos-nums $ match position
+                  (List xs)
+                    foldl xs
+                      assert-type ([]) (List Number)
+                      fn (acc item)
+                        hint-fn $ Fn (List Number) phlox.schema/PhloxPropValue $ -> (List Number)
+                        match item
+                          (Number n) (append acc n)
+                          _ acc
+                  _ $ [] 400 -100
               container ({})
-                comp-drag-point (>> typed-states :p1)
+                comp-drag-point (>> states :p1)
                   {} (:hide-text? true) (:position position) (:radius 8)
                     :fill $ hslx 60 90 44
                     :on-change $ fn (next-position d!)
-                      d! $ :: :states cursor $ assoc state :p1 next-position
+                      hint-fn $ Fn phlox.schema/PhloxPropValue phlox.schema/PhloxDispatch (-> Unit) (:features :io :js-ffi :state)
+                      d! cursor $ assoc state :p1 next-position
                 text $ {}
                   :text $ slice
-                    format-to-lisp $ turn-quoted $ decode-map-as target calcit.core/CirruNode
+                    format-to-lisp $ turn-quoted target
                     , 0 $ Some 200
-                  :position $ complex/add position $ [] 12 -6
+                  :position $ complex/add pos-nums $ [] 12 -6
                   :style $ {}
                     :fill $ hslx 200 40 50
                     :font-size 10
                     :font-family "|Roboto Mono, manospace"
           :examples $ []
-          :schema $ quote $ Fn Dynamic Dynamic Dynamic (-> phlox.schema/PhloxElement)
+          :schema $ quote $ Fn (Map phlox.schema/PhloxChildKey phlox.schema/PhloxPropValue) (List Number) CirruNode (-> phlox.schema/PhloxElement) (:features :io :js-ffi :state)
         'turn-quoted $ %{} 'CodeEntry (:doc |)
           :code $ quote $ defn turn-quoted (target)
             match target
@@ -3044,175 +3126,225 @@
             app.schema :refer $ definition-at
     'app.fetch $ %{} 'FileEntry
       :defs $ {}
+        'FetchTextResponse $ %{} 'CodeEntry (:doc |)
+          :code $ quote $ deftrait FetchTextResponse
+            .text $ Fn FetchTextResponse $ -> JsObject
+          :examples $ []
+          :ffi $ {} (:backend :js) (:kind :external-object)
+          :schema $ quote Trait
         'load-files! $ %{} 'CodeEntry (:doc |)
           :code $ quote $ defn load-files! (d! shared-editor?)
             ->
               if mocked? |//cors.cirru.org/compact.cirru $ str (if shared-editor? api-host-6011 api-host) |/compact-data
               js/fetch
-              .?!then $ fn (res) (.!text res)
+              .?!then $ fn (res)
+                hint-fn $ Fn FetchTextResponse (-> JsObject) (:features :js-ffi)
+                .text res
               .?!then $ fn (text)
-                let
-                    compact-files $ parse-cirru-edn (decode-map-as text 'String)
-                      {} (:CodeEntry schema/CodeEntry) (:FileEntry schema/FileEntry)
-                  if (non-nil? compact-files)
+                hint-fn $ Fn String (-> Unit) (:features :io :js-ffi :state)
+                match (persistence/parse-snapshot-text text)
+                  (:ok snap)
                     do
-                      d! $ app.schema/Op :load-files $ transform-cirru-quoted
-                        decode-map-as compact-files $ Map Tag Dynamic
+                      d! $ app.schema/Op :load-files snap
                       d! $ app.schema/Op :ok
-                    do (js/console.log "|unknown data:" compact-files)
-                      d! $ app.schema/Op :warn "|unknown data"
+                  (:err msg)
+                    do (js/console.log "|invalid snapshot:" msg)
+                      d! $ app.schema/Op :warn msg
+                , &unit
               .?!catch $ fn (err)
+                hint-fn $ Fn JsObject (-> Unit) (:features :io :js-ffi :state)
                 d! $ app.schema/Op :warn $ decode-map-as (js/String err) 'String
+                , &unit
+            , &unit
           :examples $ []
           :schema $ quote $ Fn
             Fn schema/Op (-> Unit) (:features :io :state)
-            , Bool (-> Dynamic) (:features :io :js-ffi :state) (:open :decode)
-        'snapshot-key $ %{} 'CodeEntry
-          :doc "|Current snapshots key files and definitions by symbol, older ones by string. The editor addresses them by string."
-          :code $ quote $ defn snapshot-key (key)
-            if (string? key) key $ let
-                text $ str key
-              if (starts-with? text |') (slice text 1) text
-          :examples $ []
-          :schema $ quote $ Fn Key (-> String) (:generics Key) (:open :decode)
+            , Bool (-> Unit) (:features :io :js-ffi :state)
         'transform-cirru-quoted $ %{} 'CodeEntry (:doc |)
-          :code $ quote $ defn transform-cirru-quoted (snapshot)
-            let
-                files $ decode-map-as
-                  .unwrap-or (get snapshot :files) ({})
-                  Map Dynamic Dynamic
-              assoc snapshot :files $ filter-map-kv files $ fn (raw-name file)
-                hint-fn $ Fn Dynamic Dynamic $ -> (MapEntryDecision String AnyStruct)
-                if (struct? file)
-                  let
-                      name $ snapshot-key raw-name
-                      fields $ &struct:to-map file
-                      ns-entry $ .unwrap $ get fields :ns
-                      defs $ decode-map-as
-                        .unwrap-or (get fields :defs) ({})
-                        Map Dynamic Dynamic
-                      transformed-defs $ filter-map-kv defs $ fn (raw-def entry)
-                        hint-fn $ Fn Dynamic Dynamic $ -> (MapEntryDecision String AnyStruct)
-                        MapEntryDecision :keep (snapshot-key raw-def) (transform-code-entry entry)
-                    MapEntryDecision :keep name $ -> file
-                      &struct:assoc :ns $ transform-code-entry ns-entry
-                      &struct:assoc :defs transformed-defs
-                  raise "|Expected a Snapshot FileEntry Struct"
+          :code $ quote $ defn transform-cirru-quoted (text)
+            match (persistence/parse-snapshot-text text)
+              (:ok snap) snap
+              (:err msg) (raise msg)
           :examples $ []
-          :schema $ quote $ Fn (Map Tag Dynamic)
-            -> $ Map Tag Dynamic
-            :open :decode
+          :schema $ quote $ Fn String (-> schema/SnapshotData)
           :tests $ [] $ %{} 'TestEntry (:name |preserves-snapshot-metadata-and-map-values)
             :code $ quote $ let
-                input $ decode-map-as
-                  parse-cirru-edn "|{} (:package |app)\n  :files $ {}\n    |app.demo $ %{} :FileEntry (:extra |kept-file)\n      :ns $ %{} :CodeEntry (:doc |namespace) (:schema 'String) (:tests $ [] |kept-test)\n        :code $ quote $ ns app.demo\n      :defs $ {}\n        |demo $ %{} :CodeEntry (:doc |definition) (:schema 'String) (:tests $ [] |kept-test)\n          :code $ quote $ defn demo () |ok"
-                  Map Tag Dynamic
-                loaded $ transform-cirru-quoted input
-                file $ .unwrap $ app.schema/path-value loaded ([] :files |app.demo)
-                fields $ if (struct? file) (&struct:to-map file) (raise "|Expected loaded file Struct")
-                defs $ decode-map-as
-                  .unwrap $ get fields :defs
-                  Map String Dynamic
-                entry $ .unwrap $ get defs |demo
-                data $ if (struct? entry) (&struct:to-map entry) (raise "|Expected loaded definition Struct")
-              assert= (Some |app) (get loaded :package)
-              assert= (Some |kept-file) (get fields :extra)
-              assert= (Some |definition) (get data :doc)
-              assert= (Some 'String) (get data :schema)
+                loaded $ transform-cirru-quoted "|{} (:package |app)\n  :files $ {}\n    |app.demo $ %{} :FileEntry (:extra |kept-file)\n      :ns $ %{} :CodeEntry (:doc |namespace) (:schema 'String) (:tests $ [] |kept-test)\n        :code $ quote $ ns app.demo\n      :defs $ {}\n        |demo $ %{} :CodeEntry (:doc |definition) (:schema 'String) (:tests $ [] |kept-test)\n          :code $ quote $ defn demo () |ok"
+                file $ .unwrap $ get (:files loaded) |app.demo
+                entry $ .unwrap $ get (:defs file) |demo
+              assert= |app $ :package loaded
               assert=
-                Some $ [] |kept-test
-                get data :tests
+                Some $ assert-type ||kept-file CirruNode
+                get (:extra file) |:extra
+              assert= |definition $ :doc entry
               assert=
-                Some $ :: 'quote $ [] |defn |demo ([]) ||ok
-                get data :code
-        'transform-code-entry $ %{} 'CodeEntry
-          :doc "|保留解码得到的原 Struct 及其全部字段，只将 CirruQuote :code 转为编辑器使用的 quote Enum；不伪造完整 Snapshot schema。"
-          :code $ quote $ defn transform-code-entry (entry)
-            if (struct? entry)
-              let
-                  fields $ &struct:to-map entry
-                  quoted $ decode-map-as
-                    .unwrap $ get fields :code
-                    , 'CirruQuote
-                &struct:assoc entry :code $ :: 'quote $ &cirru-quote:to-list quoted
-              raise "|Expected a Snapshot CodeEntry Struct"
-          :examples $ []
-          :schema $ quote $ Fn Input (-> AnyStruct) (:generics Input) (:open :reflect)
+                Some $ assert-type |'String CirruNode
+                get (:extra entry) |:schema
+              assert=
+                Some $ assert-type ([] |[] ||kept-test) CirruNode
+                get (:extra entry) |:tests
+              assert=
+                [] |defn |demo ([]) ||ok
+                :code entry
       :ns $ %{} 'NsEntry (:doc |)
         :code $ quote $ ns app.fetch
           :require
             app.config :refer $ api-host api-host-6011 mocked?
             app.schema :as schema
+            app.persistence :as persistence
     'app.main $ %{} 'FileEntry
       :defs $ {}
         '*store $ %{} 'CodeEntry (:doc |)
           :code $ quote $ defref *store schema/store
           :examples $ []
-          :schema $ quote $ Ref (Map Tag Dynamic)
+          :schema $ quote $ Ref schema/Store
         'dispatch! $ %{} 'CodeEntry
           :doc "|真实框架边界接受一个输入并检查 Enum；Phlox/Respo 已负责 Tag 与游标转换，内部 updater 只接收 Enum。不生成未使用的 ID/时间戳或重复转换层。"
           :code $ quote $ defn dispatch! (operation)
-            if (enum? operation)
-              match operation
-                (:effect-goto-def payload)
-                  let
-                      token $ decode-map-as payload 'String
-                      files $ decode-map-as
-                        .unwrap-or (get @*store :files) ({})
-                        Map String Dynamic
-                      editor $ decode-map-as
-                        .unwrap-or (get @*store :editor) ({})
-                        Map Tag Dynamic
-                      pointer $ decode-map-as
-                        .unwrap-or (get editor :pointer) 0
-                        , 'Number
-                      path $ decode-map-as
-                        .unwrap-or
-                          app.schema/path-value editor $ [] :stack pointer
-                          []
-                        List Dynamic
-                      package-name $ decode-map-as
-                        .unwrap-or (get @*store :package) |
-                        , 'String
-                    match (lookup-target-def token files path package-name)
-                      (:some target)
-                        dispatch! $ app.schema/Op :def-path target
-                      (:none)
-                        dispatch! $ app.schema/Op :warn $ str "|not found: " token
-                _ $ reset! *store $ updater @*store operation
-              raise "|Expected one application operation Enum"
+            match operation
+              (:effect-goto-def token)
+                let
+                    store @*store
+                    files $ :files store
+                    path $ app.schema/current-def-path $ :editor store
+                    package-name $ :package store
+                  match (lookup-target-def token files path package-name)
+                    (:some target)
+                      dispatch! $ app.schema/Op :def-path target
+                    (:none)
+                      dispatch! $ app.schema/Op :warn $ str "|not found: " token
+              _ $ reset! *store $ updater @*store operation
             , &unit
           :examples $ []
-          :schema $ quote $ Fn Operation (-> Unit) (:generics Operation) (:features :io :state) (:open :decode)
+          :schema $ quote $ Fn schema/Op (-> Unit) (:features :io :state)
           :tests $ [] $ %{} 'TestEntry (:name |single-operation-navigation-and-mixed-state)
             :code $ quote $ let
                 before @*store
-                raw $ decode-map-as
-                  parse-cirru-edn "|{} (:package |app)\n  :files $ {}\n    |app.demo $ %{} :FileEntry\n      :ns $ %{} :CodeEntry\n        :code $ quote $ ns app.demo\n      :defs $ {}\n        |main $ %{} :CodeEntry\n          :code $ quote $ defn main () (helper)\n        |helper $ %{} :CodeEntry\n          :code $ quote $ defn helper () |ok"
-                  Map Tag Dynamic
-                loaded $ app.fetch/transform-cirru-quoted raw
+                loaded $ app.fetch/transform-cirru-quoted "|{} (:package |app)\n  :files $ {}\n    |app.demo $ %{} :FileEntry\n      :ns $ %{} :CodeEntry\n        :code $ quote $ ns app.demo\n      :defs $ {}\n        |main $ %{} :CodeEntry\n          :code $ quote $ defn main () (helper)\n        |helper $ %{} :CodeEntry\n          :code $ quote $ defn helper () |ok"
               reset! *store schema/store
               try
                 do
-                  dispatch! $ :: :load-files loaded
-                  dispatch! $ :: :def-path $ [] |app.demo :defs |main
+                  dispatch! $ app.schema/Op :load-files loaded
+                  dispatch! $ app.schema/Op :def-path $ assert-type ([] |app.demo :defs |main) (List schema/DefinitionPathPart)
                   dispatch! $ app.schema/Op :effect-goto-def |helper
                   assert=
-                    Some $ [] |app.demo :defs |helper
-                    app.schema/path-value @*store $ [] :editor :stack 1
-                  assert= &unit $ dispatch! $ :: :states ([] :demo 0 :drag)
-                    {} $ :ready? true
-                  assert= (Some true)
-                    app.schema/path-value @*store $ [] :states :demo 0 :drag :data :ready?
+                    Some $ assert-type ([] |app.demo :defs |helper) (List schema/DefinitionPathPart)
+                    get
+                      :stack $ :editor @*store
+                      , 1
+                  assert= &unit $ dispatch! $ app.schema/Op :states
+                    assert-type ([] :demo 0 :drag) (List respo.schema/CoordKey)
+                    assert-type
+                      {} $ :ready? true
+                      , respo.schema/StateValue
+                  let
+                      s0 $ :states @*store
+                      b1 $ match
+                        .unwrap $ get s0 :demo
+                        (Map m) m
+                        _ $ {}
+                      b2 $ match
+                        .unwrap $ get b1 0
+                        (Map m) m
+                        _ $ {}
+                      b3 $ match
+                        .unwrap $ get b2 :drag
+                        (Map m) m
+                        _ $ {}
+                      d $ match
+                        .unwrap $ get b3 :data
+                        (Map m) m
+                        _ $ {}
+                    assert=
+                      Some $ assert-type true respo.schema/StateValue
+                      get d :ready?
                   reset! *store before
                   , &unit
                 fn (error) (reset! *store before) (raise error)
+        'dispatch-phlox! $ %{} 'CodeEntry (:doc |)
+          :code $ quote $ defn dispatch-phlox! (phlox-op)
+            match phlox-op
+              (:states cursor maybe-data)
+                match maybe-data
+                  (:some data)
+                    dispatch! $ app.schema/Op :phlox-states cursor data
+                  (:none) &unit
+              (:op tag maybe-data)
+                match tag
+                  :router $ match maybe-data
+                    (:some v)
+                      match v
+                        (Tag rname)
+                          dispatch! $ app.schema/Op :router $ app.schema/RouterState :name rname :data None
+                        (List xs)
+                          let
+                              rname $ match (first xs)
+                                (:some h)
+                                  match h
+                                    (Tag t) t
+                                    _ :editor
+                                (:none) :editor
+                              rdata $ foldl (rest xs)
+                                assert-type ([]) (List String)
+                                fn (acc item)
+                                  hint-fn $ Fn (List String) phlox.schema/PhloxPropValue $ -> (List String)
+                                  match item
+                                    (String s) (append acc s)
+                                    _ acc
+                            dispatch! $ app.schema/Op :router $ app.schema/RouterState :name rname :data (Some rdata)
+                        _ &unit
+                    (:none) &unit
+                  :def-path $ match maybe-data
+                    (:some v)
+                      dispatch! $ app.schema/Op :def-path $ phlox->def-path v
+                    (:none) &unit
+                  :focus-or-pick $ match maybe-data
+                    (:some v)
+                      dispatch! $ app.schema/Op :focus-or-pick $ phlox->nums v
+                    (:none) &unit
+                  :warn $ match maybe-data
+                    (:some v)
+                      match v
+                        (String s)
+                          dispatch! $ app.schema/Op :warn s
+                        _ &unit
+                    (:none) &unit
+                  :effect-goto-def $ match maybe-data
+                    (:some v)
+                      match v
+                        (String s)
+                          dispatch! $ app.schema/Op :effect-goto-def s
+                        _ &unit
+                    (:none) &unit
+                  :cirru-edit-node $ match maybe-data
+                    (:some v)
+                      match v
+                        (List xs)
+                          let
+                              coord $ phlox->nums $ .unwrap-or (get xs 0)
+                                assert-type ([]) phlox.schema/PhloxPropValue
+                              node $ phlox->cirru $ .unwrap-or (get xs 1) (assert-type | phlox.schema/PhloxPropValue)
+                            dispatch! $ app.schema/replace-node-op coord node
+                        _ &unit
+                    (:none) &unit
+                  :call-cirru-edit $ match maybe-data
+                    (:some v)
+                      match (phlox->edit-op v)
+                        (:some edit-op)
+                          dispatch! $ app.schema/Op :call-cirru-edit edit-op
+                        (:none) &unit
+                    (:none) &unit
+                  _ &unit
+            , &unit
+          :examples $ []
+          :schema $ quote $ Fn phlox.schema/PhloxOp (-> Unit) (:features :io :js-ffi :state)
         'handle-global-keys $ %{} 'CodeEntry (:doc |)
           :code $ quote $ defn handle-global-keys ()
             js/window.addEventListener |keydown $ fn (event)
               cond $ true $ js/console.log event
+            , &unit
           :examples $ []
-          :schema $ quote $ Fn (-> Dynamic) (:features :js-ffi)
+          :schema $ quote $ Fn (-> Unit) (:features :js-ffi)
         'main! $ %{} 'CodeEntry (:doc |)
           :code $ quote $ defn main! () (; js/console.log PIXI)
             if dev? $ calcit.js/load-console-formatter!
@@ -3234,6 +3366,92 @@
               (:none) (raise "|Missing .app mount element")
           :examples $ []
           :schema $ quote $ Fn (-> respo.dom/DomElement) (:features :js-ffi)
+        'phlox->cirru $ %{} 'CodeEntry (:doc |)
+          :code $ quote $ defn phlox->cirru (val)
+            match val
+              (String s) s
+              (List xs) (map xs phlox->cirru)
+              _ |
+          :examples $ []
+          :schema $ quote $ Fn phlox.schema/PhloxPropValue (-> CirruNode)
+        'phlox->def-path $ %{} 'CodeEntry (:doc |)
+          :code $ quote $ defn phlox->def-path (val)
+            match val
+              (List xs)
+                foldl xs
+                  assert-type ([]) (List schema/DefinitionPathPart)
+                  fn (acc item)
+                    hint-fn $ Fn (List schema/DefinitionPathPart) phlox.schema/PhloxPropValue $ -> (List schema/DefinitionPathPart)
+                    match item
+                      (String s) (append acc s)
+                      (Tag t) (append acc t)
+                      _ acc
+              _ $ []
+          :examples $ []
+          :schema $ quote $ Fn phlox.schema/PhloxPropValue
+            -> $ List schema/DefinitionPathPart
+        'phlox->edit-op $ %{} 'CodeEntry (:doc |)
+          :code $ quote $ defn phlox->edit-op (val)
+            match val
+              (List xs)
+                match (first xs)
+                  (:none) None
+                  (:some head)
+                    match head
+                      (Tag tag)
+                        let
+                            arg1 $ .unwrap-or (get xs 1)
+                              assert-type ([]) phlox.schema/PhloxPropValue
+                          match tag
+                            :update-token $ let
+                                tok $ match (get xs 2)
+                                  (:some v)
+                                    match v
+                                      (String s) s
+                                      _ |
+                                  (:none) |
+                              Some $ app.schema/update-token-op (phlox->nums arg1) tok
+                            :after-token $ Some $ cirru-editor.schema/EditOp :after-token (phlox->nums arg1)
+                            :fold-node $ Some $ cirru-editor.schema/EditOp :fold-node (phlox->nums arg1)
+                            :unfold-expression $ Some $ cirru-editor.schema/EditOp :unfold-expression (phlox->nums arg1)
+                            :unfold-token $ Some $ cirru-editor.schema/EditOp :unfold-token (phlox->nums arg1)
+                            :before-expression $ Some $ cirru-editor.schema/EditOp :before-expression (phlox->nums arg1)
+                            :after-expression $ Some $ cirru-editor.schema/EditOp :after-expression (phlox->nums arg1)
+                            :prepend-expression $ Some $ cirru-editor.schema/EditOp :prepend-expression (phlox->nums arg1)
+                            :append-expression $ Some $ cirru-editor.schema/EditOp :append-expression (phlox->nums arg1)
+                            :before-token $ Some $ cirru-editor.schema/EditOp :before-token (phlox->nums arg1)
+                            :remove-node $ Some $ cirru-editor.schema/EditOp :remove-node (phlox->nums arg1)
+                            :focus-to $ Some $ cirru-editor.schema/EditOp :focus-to (phlox->nums arg1)
+                            :node-up $ Some $ cirru-editor.schema/EditOp :node-up (phlox->nums arg1)
+                            :expression-down $ Some $ cirru-editor.schema/EditOp :expression-down (phlox->nums arg1)
+                            :node-left $ Some $ cirru-editor.schema/EditOp :node-left (phlox->nums arg1)
+                            :node-right $ Some $ cirru-editor.schema/EditOp :node-right (phlox->nums arg1)
+                            :command-copy $ Some $ cirru-editor.schema/EditOp :command-copy (phlox->nums arg1)
+                            :command-cut $ Some $ cirru-editor.schema/EditOp :command-cut (phlox->nums arg1)
+                            :command-paste $ Some $ cirru-editor.schema/EditOp :command-paste (phlox->nums arg1)
+                            :tree-reset $ Some $ cirru-editor.schema/EditOp :tree-reset (phlox->cirru arg1)
+                            :duplicate-expression $ Some $ cirru-editor.schema/EditOp :duplicate-expression (phlox->nums arg1)
+                            _ None
+                      _ None
+              _ None
+          :examples $ []
+          :schema $ quote $ Fn phlox.schema/PhloxPropValue
+            -> $ Option cirru-editor.schema/EditOp
+        'phlox->nums $ %{} 'CodeEntry (:doc |)
+          :code $ quote $ defn phlox->nums (val)
+            match val
+              (List xs)
+                foldl xs
+                  assert-type ([]) (List Number)
+                  fn (acc item)
+                    hint-fn $ Fn (List Number) phlox.schema/PhloxPropValue $ -> (List Number)
+                    match item
+                      (Number n) (append acc n)
+                      _ acc
+              _ $ []
+          :examples $ []
+          :schema $ quote $ Fn phlox.schema/PhloxPropValue
+            -> $ List Number
         'reload! $ %{} 'CodeEntry (:doc |)
           :code $ quote $ defn reload! ()
             if (js-nullish? build-errors)
@@ -3241,15 +3459,14 @@
                 add-watch! *store :change $ fn (store prev) (render-app!)
                 render-app!
                 when mobile? $ replace-control-loop! 8 on-control-event
-                hud! |ok~ |Ok
-                ; load-files! dispatch!
-              hud! |error build-errors
+                show-hud! |ok~ |Ok
+              show-hud! |error $ decode-map-as (js/String build-errors) 'String
             , &unit
           :examples $ []
           :schema $ quote $ Fn (-> Unit) (:features :io :js-ffi :state)
         'render-app! $ %{} 'CodeEntry (:doc |)
           :code $ quote $ defn render-app! ()
-            render! (comp-container @*store) dispatch! $ {}
+            render! (comp-container @*store) dispatch-phlox! $ {}
             render-navbar!
             , &unit
           :examples $ []
@@ -3257,14 +3474,21 @@
         'render-navbar! $ %{} 'CodeEntry (:doc |)
           :code $ quote $ defn render-navbar! ()
             let
-                states $ decode-map-as
-                  .unwrap-or (get @*store :states) ({})
-                  Map Dynamic Dynamic
+                store @*store
               respo/render! (mount-target)
-                comp-navbar @*store $ >> states :dom
+                comp-navbar store $ >> (:states store) :dom
                 , dispatch!
           :examples $ []
           :schema $ quote $ Fn (-> Unit) (:features :io :js-ffi :state)
+        'show-hud! $ %{} 'CodeEntry (:doc |)
+          :code $ quote $ defn show-hud! (kind msg)
+            match
+              try-js-cast hud! $ Fn String String (-> Unit) (:features :js-ffi)
+              (:some f) (f kind msg)
+              (:none) &unit
+            , &unit
+          :examples $ []
+          :schema $ quote $ Fn String String (-> Unit) (:features :js-ffi)
       :ns $ %{} 'NsEntry (:doc |)
         :code $ quote $ ns app.main
           :require (|pixi.js :as PIXI)
@@ -3364,321 +3588,874 @@
           :require $ js-ffi.browser :refer $ random
     'app.persistence $ %{} 'FileEntry
       :defs $ {}
-        'SnapshotKey $ %{} 'CodeEntry
-          :doc "|String and Symbol keys used by Snapshot namespace and definition maps."
-          :code $ quote $ defunion SnapshotKey String Symbol
+        'apply-file-patch-ast $ %{} 'CodeEntry (:doc |)
+          :code $ quote $ defn apply-file-patch-ast (file-node fp)
+            match (parse-struct-pairs file-node |FileEntry)
+              (:err msg) (Result :err msg)
+              (:ok pairs)
+                let
+                    updated $ foldl pairs
+                      Result :ok $ assert-type ([] |%{} |'FileEntry) (List CirruNode)
+                      fn (acc pair)
+                        hint-fn $ Fn
+                          Result (List CirruNode) String
+                          Tuple String CirruNode
+                          -> $ Result (List CirruNode) String
+                        match acc
+                          (:err msg) (Result :err msg)
+                          (:ok items)
+                            let[] (k v) pair $ match k
+                              |:ns $ match (:ns fp)
+                                (:none)
+                                  Result :ok $ append items $ cirru-pair k v
+                                (:some ns-entry)
+                                  Result :ok $ append items $ cirru-pair k (encode-code-entry ns-entry)
+                              |:defs $ match
+                                merge-ast-code-map v (:removed-defs fp) (:added-defs fp) (:changed-defs fp)
+                                (:err msg) (Result :err msg)
+                                (:ok next-defs)
+                                  Result :ok $ append items $ cirru-pair k next-defs
+                              _ $ Result :ok $ append items (cirru-pair k v)
+                  match updated
+                    (:err msg) (Result :err msg)
+                    (:ok items) (Result :ok items)
           :examples $ []
-          :schema $ quote UnionDef
-        'apply-patch $ %{} 'CodeEntry (:doc |)
-          :code $ quote $ defn apply-patch (snapshot changes)
-            let
-                files $ decode-map-as
-                  .unwrap-or (get snapshot :files) ({})
-                  Map SnapshotKey Dynamic
-                removed $ decode-map-as
-                  .unwrap-or (get changes :removed) (#{})
-                  Set String
-                added $ decode-map-as
-                  .unwrap-or (get changes :added) ({})
-                  Map String Dynamic
-                changed $ decode-map-as
-                  .unwrap-or (get changes :changed) ({})
-                  Map String Dynamic
-                files-index $ snapshot-key-index files
-                next-files $ foldl (&map:to-list changed)
-                  merge-snapshot-entries files removed added $ {}
-                  fn (acc pair)
-                    hint-fn $ Fn (Map SnapshotKey Dynamic) (Tuple String Dynamic)
-                      -> $ Map SnapshotKey Dynamic
-                    let
-                        name $ decode-map-as (nth pair 0) 'String
-                        key $ snapshot-key-for files-index name
-                        change $ decode-map-as (nth pair 1) (Map Tag Dynamic)
-                        file $ .unwrap $ get acc key
-                        fields $ schema/entry-fields file
-                        defs $ decode-map-as
-                          .unwrap $ get fields :defs
-                          Map SnapshotKey Dynamic
-                        removed-defs $ decode-map-as
-                          .unwrap-or (get change :removed-defs) (#{})
-                          Set String
-                        added-defs $ decode-map-as
-                          .unwrap-or (get change :added-defs) ({})
-                          Map String Dynamic
-                        changed-defs $ decode-map-as
-                          .unwrap-or (get change :changed-defs) ({})
-                          Map String Dynamic
-                        with-ns $ fn (entry)
-                          hint-fn $ Fn AnyStruct $ -> AnyStruct
-                          match (get change :ns)
-                            (:some ns-entry)
-                              if (nil? ns-entry) entry $ &struct:assoc entry :ns ns-entry
-                            (:none) entry
-                        next-defs $ merge-snapshot-entries defs removed-defs added-defs changed-defs
-                      if (struct? file)
-                        assoc acc key $ -> (with-ns file) (&struct:assoc :defs next-defs)
-                        raise "|Expected a Snapshot FileEntry Struct"
-              assoc snapshot :files next-files
+          :schema $ quote $ Fn CirruNode schema/FilePatch
+            -> $ Result CirruNode String
+        'apply-patch-text $ %{} 'CodeEntry (:doc |)
+          :code $ quote $ defn apply-patch-text (snapshot-text patch-text)
+            match (parse-patch-text patch-text)
+              (:err msg) (Result :err msg)
+              (:ok patch)
+                match (try-parse-cirru-list snapshot-text)
+                  (:err msg) (Result :err msg)
+                  (:ok roots)
+                    match (first roots)
+                      (:none) (Result :err "|Empty snapshot text")
+                      (:some root)
+                        match (parse-map-pairs root)
+                          (:err msg) (Result :err msg)
+                          (:ok pairs)
+                            let
+                                updated $ foldl pairs
+                                  Result :ok $ assert-type ([] |{}) (List CirruNode)
+                                  fn (acc pair)
+                                    hint-fn $ Fn
+                                      Result (List CirruNode) String
+                                      Tuple String CirruNode
+                                      -> $ Result (List CirruNode) String
+                                    match acc
+                                      (:err msg) (Result :err msg)
+                                      (:ok items)
+                                        let[] (k v) pair $ if (= k |:files)
+                                          match (apply-patch-to-files-ast v patch)
+                                            (:err msg) (Result :err msg)
+                                            (:ok next-files)
+                                              Result :ok $ append items $ cirru-pair k next-files
+                                          Result :ok $ append items $ cirru-pair k v
+                              match updated
+                                (:err msg) (Result :err msg)
+                                (:ok items)
+                                  Result :ok $ format-cirru-doc items
           :examples $ []
-          :schema $ quote $ Fn (Map Tag Dynamic) (Map Tag Dynamic)
-            -> $ Map Tag Dynamic
-            :open :decode
+          :schema $ quote $ Fn String String
+            -> $ Result String String
+        'apply-patch-to-files-ast $ %{} 'CodeEntry (:doc |)
+          :code $ quote $ defn apply-patch-to-files-ast (files-node patch)
+            match (parse-map-pairs files-node)
+              (:err msg) (Result :err msg)
+              (:ok pairs)
+                let
+                    removed $ :removed patch
+                    added $ :added patch
+                    changed $ :changed patch
+                    key-index $ foldl pairs
+                      assert-type ({}) (Map String String)
+                      fn (acc pair)
+                        hint-fn $ Fn (Map String String) (Tuple String CirruNode)
+                          -> $ Map String String
+                        let[] (raw-k _v) pair $ assoc acc (decode-cirru-str raw-k) raw-k
+                    kept-res $ foldl pairs
+                      Result :ok $ assert-type ([])
+                        List $ Tuple String CirruNode
+                      fn (acc pair)
+                        hint-fn $ Fn
+                          Result
+                            List $ Tuple String CirruNode
+                            , String
+                          Tuple String CirruNode
+                          -> $ Result
+                            List $ Tuple String CirruNode
+                            , String
+                        match acc
+                          (:err msg) (Result :err msg)
+                          (:ok out)
+                            let[] (raw-k val-node) pair $ let
+                                name $ decode-cirru-str raw-k
+                              cond
+                                  contains? removed name
+                                  Result :ok out
+                                (contains? changed name)
+                                  match
+                                    apply-file-patch-ast val-node $ .unwrap $ get changed name
+                                    (:err msg) (Result :err msg)
+                                    (:ok next-file)
+                                      Result :ok $ append out $ decode-map-as ([] raw-k next-file) (Tuple String CirruNode)
+                                true $ Result :ok $ append out pair
+                  match kept-res
+                    (:err msg) (Result :err msg)
+                    (:ok kept)
+                      let
+                          with-added $ &map:fold-kv added kept $ fn (acc name file)
+                            hint-fn $ Fn
+                              List $ Tuple String CirruNode
+                              , String schema/FileEntry $ ->
+                                List $ Tuple String CirruNode
+                            let
+                                raw-k $ .unwrap-or (get key-index name) (cirru-str-token name)
+                              append acc $ decode-map-as
+                                [] raw-k $ encode-file-entry file
+                                Tuple String CirruNode
+                          out-list $ foldl with-added
+                            assert-type ([] |{}) (List CirruNode)
+                            fn (acc pair)
+                              hint-fn $ Fn (List CirruNode) (Tuple String CirruNode)
+                                -> $ List CirruNode
+                              let[] (rk rv) pair $ append acc $ cirru-pair rk rv
+                        Result :ok out-list
+          :examples $ []
+          :schema $ quote $ Fn CirruNode schema/SnapshotPatch
+            -> $ Result CirruNode String
         'build-patch $ %{} 'CodeEntry (:doc |)
           :code $ quote $ defn build-patch (files saved-files)
             let
                 replaced $ keys $ filter-map-kv files
                   fn (name file)
-                    hint-fn $ Fn String Dynamic $ -> (MapEntryDecision String Bool)
+                    hint-fn $ Fn String schema/FileEntry $ -> (MapEntryDecision String Bool)
                     match (get saved-files name)
                       (:none) (MapEntryDecision :drop)
                       (:some previous)
                         if
-                          &=
-                            -> (schema/entry-fields file) (dissoc :ns) (dissoc :defs)
-                            -> (schema/entry-fields previous) (dissoc :ns) (dissoc :defs)
+                          = (:extra file) (:extra previous)
                           MapEntryDecision :drop
                           MapEntryDecision :keep name true
                 removed $ union
                   difference (keys saved-files) (keys files)
                   , replaced
                 added $ filter-map-kv files $ fn (name file)
-                  hint-fn $ Fn String Dynamic $ -> (MapEntryDecision String AnyStruct)
+                  hint-fn $ Fn String schema/FileEntry $ -> (MapEntryDecision String schema/FileEntry)
                   if
-                    and
-                      .some? $ get saved-files name
-                      not $ contains? replaced name
+                    or (contains? replaced name)
+                      not $ contains? saved-files name
+                    MapEntryDecision :keep name file
                     MapEntryDecision :drop
-                    MapEntryDecision :keep name $ serialize-file file
                 changed $ filter-map-kv files $ fn (name file)
-                  hint-fn $ Fn String Dynamic $ ->
-                    MapEntryDecision String $ Map Tag Dynamic
+                  hint-fn $ Fn String schema/FileEntry $ -> (MapEntryDecision String schema/FilePatch)
                   if (contains? replaced name) (MapEntryDecision :drop)
                     match (get saved-files name)
                       (:none) (MapEntryDecision :drop)
                       (:some previous)
-                        if (&= file previous) (MapEntryDecision :drop)
+                        if (= file previous) (MapEntryDecision :drop)
                           let
-                              fields $ schema/entry-fields file
-                              old-fields $ schema/entry-fields previous
-                              defs $ decode-map-as
-                                .unwrap $ get fields :defs
-                                Map String Dynamic
-                              old-defs $ decode-map-as
-                                .unwrap $ get old-fields :defs
-                                Map String Dynamic
-                              ns-entry $ .unwrap $ get fields :ns
-                              old-ns $ .unwrap $ get old-fields :ns
-                              added-defs $ select-keys defs $ &set:to-list
-                                difference (keys defs) (keys old-defs)
-                              changed-defs $ filter-map-kv defs $ fn (def-name entry)
-                                hint-fn $ Fn String Dynamic $ -> (MapEntryDecision String AnyStruct)
-                                match (get old-defs def-name)
+                              ns-change $ if
+                                = (:ns file) (:ns previous)
+                                , None $ Some (:ns file)
+                              cur-defs $ :defs file
+                              prev-defs $ :defs previous
+                              removed-defs $ difference (keys prev-defs) (keys cur-defs)
+                              added-defs $ filter-map-kv cur-defs $ fn (def-name entry)
+                                hint-fn $ Fn String schema/CodeEntry $ -> (MapEntryDecision String schema/CodeEntry)
+                                if (contains? prev-defs def-name) (MapEntryDecision :drop) (MapEntryDecision :keep def-name entry)
+                              changed-defs $ filter-map-kv cur-defs $ fn (def-name entry)
+                                hint-fn $ Fn String schema/CodeEntry $ -> (MapEntryDecision String schema/CodeEntry)
+                                match (get prev-defs def-name)
                                   (:none) (MapEntryDecision :drop)
-                                  (:some old-entry)
-                                    if (&= entry old-entry) (MapEntryDecision :drop)
-                                      MapEntryDecision :keep def-name $ serialize-entry entry
-                            MapEntryDecision :keep name $ let
-                                base $ {}
-                                  :added-defs $ serialize-defs added-defs
-                                  :removed-defs $ difference (keys old-defs) (keys defs)
-                                  :changed-defs changed-defs
-                              if (&= ns-entry old-ns) base $ assoc base :ns $ serialize-entry ns-entry
-              {} (:added added) (:removed removed) (:changed changed)
+                                  (:some prev-entry)
+                                    if (= entry prev-entry) (MapEntryDecision :drop) (MapEntryDecision :keep def-name entry)
+                            MapEntryDecision :keep name $ schema/FilePatch :ns ns-change :removed-defs removed-defs :added-defs added-defs :changed-defs changed-defs
+              schema/SnapshotPatch :removed removed :added added :changed changed
           :examples $ []
-          :schema $ quote $ Fn (Map String Dynamic) (Map String Dynamic)
-            -> $ Map Tag Dynamic
+          :schema $ quote $ Fn (Map String schema/FileEntry) (Map String schema/FileEntry) (-> schema/SnapshotPatch)
           :tests $ [] $ %{} 'TestEntry
             :name |serialized-save-roundtrip-preserves-snapshot-metadata
             :code $ quote $ let
-                raw $ decode-map-as
-                  parse-cirru-edn "|{} (:package |app) (:extra-root |kept-root)\n  :configs $ {} (:init-fn |app.keep/main)\n  :files $ {}\n    'app.keep $ %{} :FileEntry (:extra |kept-file)\n      :ns $ %{} :CodeEntry (:doc |namespace)\n        :code $ quote $ ns app.keep\n      :defs $ {}\n        'main $ %{} :CodeEntry (:doc |kept-doc) (:schema 'String)\n          :tests $ []\n            {} (:name |returns-label) (:tags $ #{} :unit)\n              :code $ quote $ assert= |old main\n          :code $ quote $ def main |old\n        'gone $ %{} :CodeEntry (:doc |remove-me)\n          :code $ quote $ def gone 1\n        |same $ %{} :CodeEntry (:doc |untouched)\n          :code $ quote $ def same 2\n    |app.meta $ %{} :FileEntry (:extra |old-meta)\n      :ns $ %{} :CodeEntry (:doc |metadata)\n        :code $ quote $ ns app.meta\n      :defs $ {}\n    'app.removed $ %{} :FileEntry\n      :ns $ %{} :CodeEntry (:doc |removed)\n        :code $ quote $ ns app.removed\n      :defs $ {}\n"
-                  Map Tag Dynamic
-                loaded $ app.fetch/transform-cirru-quoted raw
-                before $ decode-map-as
-                  .unwrap $ get loaded :files
-                  Map String Dynamic
-                path $ [] |app.keep :defs |main
+                raw-text "|{} (:package |app) (:extra-root |kept-root)\n  :configs $ {} (:init-fn |app.keep/main)\n  :files $ {}\n    'app.keep $ %{} :FileEntry (:extra |kept-file)\n      :ns $ %{} :CodeEntry (:doc |namespace)\n        :code $ quote $ ns app.keep\n      :defs $ {}\n        'main $ %{} :CodeEntry (:doc |kept-doc) (:schema 'String)\n          :tests $ []\n            {} (:name |returns-label) (:tags $ #{} :unit)\n              :code $ quote $ assert= |old main\n          :code $ quote $ def main |old\n        'gone $ %{} :CodeEntry (:doc |remove-me)\n          :code $ quote $ def gone 1\n        |same $ %{} :CodeEntry (:doc |untouched)\n          :code $ quote $ def same 2\n    |app.meta $ %{} :FileEntry (:extra |old-meta)\n      :ns $ %{} :CodeEntry (:doc |metadata)\n        :code $ quote $ ns app.meta\n      :defs $ {}\n    'app.removed $ %{} :FileEntry\n      :ns $ %{} :CodeEntry (:doc |removed)\n        :code $ quote $ ns app.removed\n      :defs $ {}\n"
+                loaded $ app.fetch/transform-cirru-quoted raw-text
+                before $ :files loaded
+                path $ assert-type ([] |app.keep :defs |main) (List schema/DefinitionPathPart)
                 original $ .unwrap $ schema/definition-at before path
-                changed $ if (struct? original)
-                  &struct:assoc original :code $ :: 'quote $ [] |def |main ||new
-                  raise "|Expected Snapshot Struct"
+                changed $ assoc original :code $ [] |def |main ||new
                 base1 $ schema/assoc-definition before path changed
-                base2 $ schema/assoc-definition base1 ([] |app.keep :defs |added) (schema/rename-entry changed |added)
-                base3 $ schema/dissoc-definition base2 $ [] |app.keep :defs |gone
-                ns-entry $ .unwrap $ schema/definition-at base3 ([] |app.keep :ns)
-                base4 $ schema/assoc-definition base3 ([] |app.keep :ns)
-                  if (struct? ns-entry) (&struct:assoc ns-entry :doc "|changed namespace doc") (raise "|Expected Snapshot Struct")
+                base2 $ schema/assoc-definition base1
+                  assert-type ([] |app.keep :defs |added) (List schema/DefinitionPathPart)
+                  schema/rename-entry changed |added
+                base3 $ schema/dissoc-definition base2 $ assert-type ([] |app.keep :defs |gone) (List schema/DefinitionPathPart)
+                ns-entry $ .unwrap $ schema/definition-at base3
+                  assert-type ([] |app.keep :ns) (List schema/DefinitionPathPart)
+                base4 $ schema/assoc-definition base3
+                  assert-type ([] |app.keep :ns) (List schema/DefinitionPathPart)
+                  assoc ns-entry :doc "|changed namespace doc"
                 meta $ .unwrap $ get base4 |app.meta
-                new-file $ if (struct? meta)
-                  &struct:assoc meta :ns $ schema/rename-entry
-                    .unwrap $ schema/definition-at base4 $ [] |app.meta :ns
-                    , |app.new
-                  raise "|Expected Snapshot Struct"
-                after $ decode-map-as
-                  -> base4 (dissoc |app.removed)
-                    assoc |app.meta $ if (struct? meta) (&struct:assoc meta :extra |new-meta) (raise "|Expected Snapshot Struct")
-                    assoc |app.new new-file
-                  Map String Dynamic
+                new-file $ assoc meta :ns $ schema/rename-entry (:ns meta) |app.new
+                after $ -> base4 (dissoc |app.removed)
+                  assoc |app.meta $ assoc meta :extra $ assoc (:extra meta) |:extra (assert-type ||new-meta CirruNode)
+                  assoc |app.new new-file
                 patch $ build-patch after before
-                wire $ decode-map-as
-                  parse-cirru-edn $ format-cirru-edn patch
-                  Map Tag Dynamic
-                saved $ apply-patch raw wire
-                restored $ app.fetch/transform-cirru-quoted saved
-                raw-saved-files $ decode-map-as
-                  .unwrap $ get saved :files
-                  Map SnapshotKey Dynamic
-                raw-keep $ .unwrap $ get raw-saved-files 'app.keep
-                raw-defs $ decode-map-as
-                  .unwrap $ get (schema/entry-fields raw-keep) :defs
-                  Map SnapshotKey Dynamic
-                saved-files $ decode-map-as
-                  .unwrap $ get restored :files
-                  Map String Dynamic
-                saved-entry $ .unwrap $ get raw-defs 'main
-                fields $ schema/entry-fields saved-entry
+                wire-text $ serialize-patch patch
+                saved-text $ match (apply-patch-text raw-text wire-text)
+                  (:ok t) t
+                  (:err msg) (raise msg)
+                restored $ app.fetch/transform-cirru-quoted saved-text
+                saved-files $ :files restored
+                saved-keep $ .unwrap $ get saved-files |app.keep
+                saved-entry $ .unwrap $ get (:defs saved-keep) |main
                 noop $ build-patch before before
-              assert= true $ contains? raw-saved-files 'app.keep
-              assert= false $ contains? raw-saved-files |app.keep
-              assert= true $ contains? raw-defs 'main
-              assert= false $ contains? raw-defs |main
-              assert= false $ contains? raw-defs 'gone
-              assert= true $ contains? raw-defs |added
-              assert= (Some |kept-root) (get saved :extra-root)
-              assert= (get raw :configs) (get saved :configs)
-              assert= (Some after) (get restored :files)
-              assert= (Some |kept-doc) (get fields :doc)
-              assert= (Some 'String) (get fields :schema)
+              assert= true $ includes? saved-text |'app.keep
+              assert= true $ includes? saved-text |'main
+              assert= false $ includes? saved-text |'gone
               assert=
-                get (schema/entry-fields original) :tests
-                get fields :tests
-              assert= true $ cirru-quote? $ .unwrap (get fields :code)
-              assert= (Some |kept-file)
+                Some $ assert-type ||kept-root CirruNode
+                get (:extra restored) |:extra-root
+              assert=
+                get (:extra loaded) |:configs
+                get (:extra restored) |:configs
+              assert= after saved-files
+              assert= |kept-doc $ :doc saved-entry
+              assert=
+                Some $ assert-type |'String CirruNode
+                get (:extra saved-entry) |:schema
+              assert=
+                get (:extra original) |:tests
+                get (:extra saved-entry) |:tests
+              assert=
+                Some $ assert-type ||kept-file CirruNode
+                get (:extra saved-keep) |:extra
+              assert=
+                Some $ assert-type ||new-meta CirruNode
                 get
-                  schema/entry-fields $ .unwrap $ get saved-files |app.keep
-                  , :extra
-              assert= (Some |new-meta)
-                get
-                  schema/entry-fields $ .unwrap $ get saved-files |app.meta
-                  , :extra
+                  :extra $ .unwrap $ get saved-files |app.meta
+                  , |:extra
               assert= None $ get saved-files |app.removed
-              assert= true $ contains?
-                decode-map-as
-                  .unwrap $ get patch :removed
-                  Set String
-                , |app.meta
-              assert= true $ contains?
-                decode-map-as
-                  .unwrap $ get patch :added
-                  Map String Dynamic
-                , |app.meta
-              assert= ({})
-                .unwrap $ get noop :added
-              assert= ({})
-                .unwrap $ get noop :changed
-              assert= (#{})
-                .unwrap $ get noop :removed
-        'merge-snapshot-entries $ %{} 'CodeEntry
-          :doc "|Apply string-named changes while preserving keys already in the Snapshot."
-          :code $ quote $ defn merge-snapshot-entries (entries removed added changed)
+              assert= true $ contains? (:removed patch) |app.meta
+              assert= true $ contains? (:added patch) |app.meta
+              assert= ({}) (:added noop)
+              assert= ({}) (:changed noop)
+              assert= (#{}) (:removed noop)
+        'cirru-pair $ %{} 'CodeEntry (:doc |)
+          :code $ quote $ defn cirru-pair (k v)
             let
-                index $ snapshot-key-index entries
-                remaining $ foldl (.to-list removed) entries $ fn (acc name)
-                  hint-fn $ Fn (Map SnapshotKey Dynamic) String $ -> (Map SnapshotKey Dynamic)
-                  dissoc acc $ snapshot-key-for index name
-                with-added $ foldl (&map:to-list added) remaining $ fn (acc pair)
-                  hint-fn $ Fn (Map SnapshotKey Dynamic) (Tuple String Dynamic)
-                    -> $ Map SnapshotKey Dynamic
-                  let[] (name value) pair $ assoc acc (snapshot-key-for index name) value
-              foldl (&map:to-list changed) with-added $ fn (acc pair)
-                hint-fn $ Fn (Map SnapshotKey Dynamic) (Tuple String Dynamic)
-                  -> $ Map SnapshotKey Dynamic
-                let[] (name value) pair $ assoc acc (snapshot-key-for index name) value
+                kn $ assert-type k CirruNode
+              assert-type ([] kn v) (List CirruNode)
           :examples $ []
-          :schema $ quote $ Fn (Map SnapshotKey Dynamic) (Set String) (Map String Dynamic) (Map String Dynamic)
-            -> $ Map SnapshotKey Dynamic
-        'serialize-defs $ %{} 'CodeEntry (:doc |)
-          :code $ quote $ defn serialize-defs (defs)
-            filter-map-kv defs $ fn (name entry)
-              hint-fn $ Fn String Entry $ -> (MapEntryDecision String AnyStruct)
-              MapEntryDecision :keep name $ serialize-entry entry
+          :schema $ quote $ Fn String CirruNode (-> CirruNode)
+        'cirru-str-token $ %{} 'CodeEntry (:doc |)
+          :code $ quote $ defn cirru-str-token (s) (str || s)
           :examples $ []
-          :schema $ quote $ Fn (Map String Entry)
-            -> $ Map String AnyStruct
-            :generics Entry
-            :open :reflect
-        'serialize-entry $ %{} 'CodeEntry (:doc |)
-          :code $ quote $ defn serialize-entry (entry)
+          :schema $ quote $ Fn String (-> String)
+        'decode-cirru-str $ %{} 'CodeEntry (:doc |)
+          :code $ quote $ defn decode-cirru-str (token)
+            cond
+                starts-with? token ||
+                slice token 1
+              (starts-with? token |') (slice token 1)
+              true token
+          :examples $ []
+          :schema $ quote $ Fn String (-> String)
+        'encode-code-entry $ %{} 'CodeEntry (:doc |)
+          :code $ quote $ defn encode-code-entry (entry)
             let
-                tree $ schema/entry-tree entry
-                code $ decode-map-as
-                  parse-cirru-edn $ format-cirru $ [] ([] |quote tree)
-                  , 'CirruQuote
-              if (struct? entry) (&struct:assoc entry :code code) (raise "|Expected a Snapshot CodeEntry Struct")
+                head1 $ assert-type |%{} CirruNode
+                head2 $ assert-type |'CodeEntry CirruNode
+                doc-pair $ cirru-pair |:doc $ cirru-str-token (:doc entry)
+                code-pair $ cirru-pair |:code $ cirru-pair |quote (:code entry)
+                base $ assert-type ([] head1 head2 doc-pair code-pair) (List CirruNode)
+              &map:fold-kv (:extra entry) base $ fn (acc k v)
+                hint-fn $ Fn (List CirruNode) String CirruNode $ -> (List CirruNode)
+                append acc $ cirru-pair k v
           :examples $ []
-          :schema $ quote $ Fn Input (-> AnyStruct) (:generics Input) (:open :reflect)
-        'serialize-file $ %{} 'CodeEntry (:doc |)
-          :code $ quote $ defn serialize-file (file)
+          :schema $ quote $ Fn schema/CodeEntry (-> CirruNode)
+        'encode-code-map $ %{} 'CodeEntry (:doc |)
+          :code $ quote $ defn encode-code-map (defs)
+            &map:fold-kv defs
+              assert-type ([] |{}) (List CirruNode)
+              fn (acc name entry)
+                hint-fn $ Fn (List CirruNode) String schema/CodeEntry $ -> (List CirruNode)
+                append acc $ cirru-pair (cirru-str-token name) (encode-code-entry entry)
+          :examples $ []
+          :schema $ quote $ Fn (Map String schema/CodeEntry) (-> CirruNode)
+        'encode-file-entry $ %{} 'CodeEntry (:doc |)
+          :code $ quote $ defn encode-file-entry (file)
             let
-                fields $ schema/entry-fields file
-                ns-entry $ .unwrap $ get fields :ns
-                defs $ decode-map-as
-                  .unwrap $ get fields :defs
-                  Map String Dynamic
-              if (struct? file)
-                -> file
-                  &struct:assoc :ns $ serialize-entry ns-entry
-                  &struct:assoc :defs $ serialize-defs defs
-                raise "|Expected a Snapshot FileEntry Struct"
+                head1 $ assert-type |%{} CirruNode
+                head2 $ assert-type |'FileEntry CirruNode
+                ns-pair $ cirru-pair |:ns $ encode-code-entry (:ns file)
+                defs-pair $ cirru-pair |:defs $ encode-code-map (:defs file)
+                base $ assert-type ([] head1 head2 ns-pair defs-pair) (List CirruNode)
+              &map:fold-kv (:extra file) base $ fn (acc k v)
+                hint-fn $ Fn (List CirruNode) String CirruNode $ -> (List CirruNode)
+                append acc $ cirru-pair k v
           :examples $ []
-          :schema $ quote $ Fn Input (-> AnyStruct) (:generics Input) (:open :reflect)
-        'snapshot-key-for $ %{} 'CodeEntry (:doc |)
-          :code $ quote $ defn snapshot-key-for (index name)
-            .unwrap-or (get index name) name
+          :schema $ quote $ Fn schema/FileEntry (-> CirruNode)
+        'encode-file-map $ %{} 'CodeEntry (:doc |)
+          :code $ quote $ defn encode-file-map (files)
+            &map:fold-kv files
+              assert-type ([] |{}) (List CirruNode)
+              fn (acc name file)
+                hint-fn $ Fn (List CirruNode) String schema/FileEntry $ -> (List CirruNode)
+                append acc $ cirru-pair (cirru-str-token name) (encode-file-entry file)
           :examples $ []
-          :schema $ quote $ Fn (Map String SnapshotKey) String (-> SnapshotKey)
-        'snapshot-key-index $ %{} 'CodeEntry
-          :doc "|Index names without changing existing Snapshot key representations."
-          :code $ quote $ defn snapshot-key-index (entries)
-            foldl (&map:to-list entries) ({})
-              fn (index pair)
-                hint-fn $ Fn (Map String SnapshotKey) (Tuple SnapshotKey Value)
-                  -> $ Map String SnapshotKey
-                  :generics Value
-                let[] (key _value) pair $ let
-                    name $ app.fetch/snapshot-key key
-                  if (contains? index name)
-                    raise $ str "|Duplicate Snapshot name: " name
-                    assoc index name key
+          :schema $ quote $ Fn (Map String schema/FileEntry) (-> CirruNode)
+        'encode-file-patch $ %{} 'CodeEntry (:doc |)
+          :code $ quote $ defn encode-file-patch (fp)
+            let
+                head $ assert-type |{} CirruNode
+                p1 $ cirru-pair |:removed-defs $ encode-set-strings (:removed-defs fp)
+                p2 $ cirru-pair |:added-defs $ encode-code-map (:added-defs fp)
+                p3 $ cirru-pair |:changed-defs $ encode-code-map (:changed-defs fp)
+                base $ assert-type ([] head p1 p2 p3) (List CirruNode)
+              match (:ns fp)
+                (:none) base
+                (:some ns-entry)
+                  append base $ cirru-pair |:ns $ encode-code-entry ns-entry
           :examples $ []
-          :schema $ quote $ Fn (Map SnapshotKey Value)
-            -> $ Map String SnapshotKey
-            :generics Value
+          :schema $ quote $ Fn schema/FilePatch (-> CirruNode)
+        'encode-patch $ %{} 'CodeEntry (:doc |)
+          :code $ quote $ defn encode-patch (patch)
+            let
+                head $ assert-type |{} CirruNode
+                changed-node $ &map:fold-kv (:changed patch)
+                  assert-type ([] |{}) (List CirruNode)
+                  fn (acc name fp)
+                    hint-fn $ Fn (List CirruNode) String schema/FilePatch $ -> (List CirruNode)
+                    append acc $ cirru-pair (cirru-str-token name) (encode-file-patch fp)
+                p1 $ cirru-pair |:removed $ encode-set-strings (:removed patch)
+                p2 $ cirru-pair |:added $ encode-file-map (:added patch)
+                p3 $ cirru-pair |:changed changed-node
+              assert-type ([] head p1 p2 p3) (List CirruNode)
+          :examples $ []
+          :schema $ quote $ Fn schema/SnapshotPatch (-> CirruNode)
+        'encode-set-strings $ %{} 'CodeEntry (:doc |)
+          :code $ quote $ defn encode-set-strings (items)
+            foldl (.to-list items)
+              assert-type ([] |#{}) (List CirruNode)
+              fn (acc s)
+                hint-fn $ Fn (List CirruNode) String $ -> (List CirruNode)
+                append acc $ cirru-str-token s
+          :examples $ []
+          :schema $ quote $ Fn (Set String) (-> CirruNode)
+        'escape-cirru-leaf $ %{} 'CodeEntry (:doc |)
+          :code $ quote $ defn escape-cirru-leaf (s)
+            let
+                needs? $ or (empty? s) (includes? s "| ") (includes? s "|\"") (includes? s "|\n") (includes? s "|\t") (includes? s "|(") (includes? s "|)") (includes? s |$) (includes? s |,)
+              if needs?
+                let
+                    s1 $ &str:replace s |\ |\\
+                    s2 $ &str:replace s1 "|\"" "|\\\""
+                    s3 $ &str:replace s2 "|\n" |\n
+                    s4 $ &str:replace s3 "|\t" |\t
+                  str "|\"" s4 "|\""
+                , s
+          :examples $ []
+          :schema $ quote $ Fn String (-> String)
+        'format-cirru-doc $ %{} 'CodeEntry (:doc |)
+          :code $ quote $ defn format-cirru-doc (root)
+            match root
+              (String s) (escape-cirru-leaf s)
+              (List xs)
+                if (empty? xs) | $ let
+                    head $ format-cirru-node $ .unwrap (first xs)
+                    tail $ rest xs
+                  if (empty? tail) head $ str head "|\n" $ join-string
+                    map tail $ fn (item)
+                      str "|  " $ match item
+                        (String s) (escape-cirru-leaf s)
+                        (List ys)
+                          join-string (map ys format-cirru-node) "| "
+                    , "|\n"
+          :examples $ []
+          :schema $ quote $ Fn CirruNode (-> String)
+        'format-cirru-node $ %{} 'CodeEntry (:doc |)
+          :code $ quote $ defn format-cirru-node (node)
+            match node
+              (String s) (escape-cirru-leaf s)
+              (List xs)
+                str "|("
+                  join-string (map xs format-cirru-node) "| "
+                  , "|)"
+          :examples $ []
+          :schema $ quote $ Fn CirruNode (-> String)
+        'merge-ast-code-map $ %{} 'CodeEntry (:doc |)
+          :code $ quote $ defn merge-ast-code-map (node removed added changed)
+            match (parse-map-pairs node)
+              (:err msg) (Result :err msg)
+              (:ok pairs)
+                let
+                    kept $ foldl pairs
+                      assert-type ([])
+                        List $ Tuple String CirruNode
+                      fn (acc pair)
+                        hint-fn $ Fn
+                          List $ Tuple String CirruNode
+                          Tuple String CirruNode
+                          -> $ List $ Tuple String CirruNode
+                        let[] (raw-k val-node) pair $ let
+                            name $ decode-cirru-str raw-k
+                          cond
+                              contains? removed name
+                              , acc
+                            (contains? changed name)
+                              append acc $ decode-map-as
+                                [] raw-k $ encode-code-entry $ .unwrap (get changed name)
+                                Tuple String CirruNode
+                            (contains? added name)
+                              append acc $ decode-map-as
+                                [] raw-k $ encode-code-entry $ .unwrap (get added name)
+                                Tuple String CirruNode
+                            true $ append acc pair
+                    existing-names $ foldl pairs
+                      assert-type (#{}) (Set String)
+                      fn (acc pair)
+                        hint-fn $ Fn (Set String) (Tuple String CirruNode)
+                          -> $ Set String
+                        let[] (raw-k _v) pair $ include acc $ decode-cirru-str raw-k
+                    with-added $ &map:fold-kv added kept $ fn (acc name entry)
+                      hint-fn $ Fn
+                        List $ Tuple String CirruNode
+                        , String schema/CodeEntry $ ->
+                          List $ Tuple String CirruNode
+                      if
+                        and (contains? existing-names name)
+                          not $ contains? removed name
+                        , acc $ append acc $ decode-map-as
+                          [] (cirru-str-token name) (encode-code-entry entry)
+                          Tuple String CirruNode
+                    out-list $ foldl with-added
+                      assert-type ([] |{}) (List CirruNode)
+                      fn (acc pair)
+                        hint-fn $ Fn (List CirruNode) (Tuple String CirruNode)
+                          -> $ List CirruNode
+                        let[] (rk rv) pair $ append acc $ cirru-pair rk rv
+                  Result :ok out-list
+          :examples $ []
+          :schema $ quote $ Fn CirruNode (Set String) (Map String schema/CodeEntry) (Map String schema/CodeEntry)
+            -> $ Result CirruNode String
+        'parse-code-entry $ %{} 'CodeEntry (:doc |)
+          :code $ quote $ defn parse-code-entry (node)
+            match (parse-struct-pairs node |CodeEntry)
+              (:err msg) (Result :err msg)
+              (:ok pairs)
+                let
+                    init $ schema/CodeEntry :doc | :code ([]) :extra $ {}
+                  foldl pairs (Result :ok init)
+                    fn (acc pair)
+                      hint-fn $ Fn (Result schema/CodeEntry String) (Tuple String CirruNode)
+                        -> $ Result schema/CodeEntry String
+                      match acc
+                        (:err msg) (Result :err msg)
+                        (:ok entry)
+                          let[] (k v) pair $ match k
+                            |:doc $ match v
+                              (String s)
+                                Result :ok $ assoc entry :doc $ decode-cirru-str s
+                              (List _) (Result :err "|Expected string :doc in CodeEntry")
+                            |:code $ match v
+                              (String s)
+                                Result :err $ str "|Expected quote list for :code, got: " s
+                              (List xs)
+                                let
+                                    quote-head? $ if
+                                      = 2 $ count xs
+                                      match
+                                        .unwrap $ get xs 0
+                                        (String h) (= h |quote)
+                                        (List _) false
+                                      , false
+                                  if quote-head?
+                                    let
+                                        body $ .unwrap $ get xs 1
+                                      match body
+                                        (List tree)
+                                          Result :ok $ assoc entry :code tree
+                                        (String leaf)
+                                          Result :ok $ assoc entry :code $ [] leaf
+                                    Result :err "|Expected (quote ...) for :code in CodeEntry"
+                            _ $ Result :ok $ assoc entry :extra
+                              assoc (:extra entry) k v
+          :examples $ []
+          :schema $ quote $ Fn CirruNode
+            -> $ Result schema/CodeEntry String
+        'parse-code-map $ %{} 'CodeEntry (:doc |)
+          :code $ quote $ defn parse-code-map (node)
+            match (parse-map-pairs node)
+              (:err msg) (Result :err msg)
+              (:ok pairs)
+                foldl pairs
+                  Result :ok $ assert-type ({}) (Map String schema/CodeEntry)
+                  fn (acc pair)
+                    hint-fn $ Fn
+                      Result (Map String schema/CodeEntry) String
+                      Tuple String CirruNode
+                      -> $ Result (Map String schema/CodeEntry) String
+                    match acc
+                      (:err msg) (Result :err msg)
+                      (:ok defs)
+                        let[] (raw-k v) pair $ match (parse-code-entry v)
+                          (:err msg) (Result :err msg)
+                          (:ok entry)
+                            Result :ok $ assoc defs (decode-cirru-str raw-k) entry
+          :examples $ []
+          :schema $ quote $ Fn CirruNode
+            -> $ Result (Map String schema/CodeEntry) String
+        'parse-file-entry $ %{} 'CodeEntry (:doc |)
+          :code $ quote $ defn parse-file-entry (node)
+            match (parse-struct-pairs node |FileEntry)
+              (:err msg) (Result :err msg)
+              (:ok pairs)
+                let
+                    empty-ns $ schema/empty-code-entry | $ []
+                    init $ schema/FileEntry :ns empty-ns :defs ({}) :extra $ {}
+                  foldl pairs (Result :ok init)
+                    fn (acc pair)
+                      hint-fn $ Fn (Result schema/FileEntry String) (Tuple String CirruNode)
+                        -> $ Result schema/FileEntry String
+                      match acc
+                        (:err msg) (Result :err msg)
+                        (:ok file)
+                          let[] (k v) pair $ match k
+                            |:ns $ match (parse-code-entry v)
+                              (:err msg) (Result :err msg)
+                              (:ok ns-entry)
+                                Result :ok $ assoc file :ns ns-entry
+                            |:defs $ match (parse-code-map v)
+                              (:err msg) (Result :err msg)
+                              (:ok defs)
+                                Result :ok $ assoc file :defs defs
+                            _ $ Result :ok $ assoc file :extra
+                              assoc (:extra file) k v
+          :examples $ []
+          :schema $ quote $ Fn CirruNode
+            -> $ Result schema/FileEntry String
+        'parse-file-map $ %{} 'CodeEntry (:doc |)
+          :code $ quote $ defn parse-file-map (node)
+            match (parse-map-pairs node)
+              (:err msg) (Result :err msg)
+              (:ok pairs)
+                foldl pairs
+                  Result :ok $ assert-type ({}) (Map String schema/FileEntry)
+                  fn (acc pair)
+                    hint-fn $ Fn
+                      Result (Map String schema/FileEntry) String
+                      Tuple String CirruNode
+                      -> $ Result (Map String schema/FileEntry) String
+                    match acc
+                      (:err msg) (Result :err msg)
+                      (:ok files)
+                        let[] (raw-k v) pair $ match (parse-file-entry v)
+                          (:err msg) (Result :err msg)
+                          (:ok file)
+                            Result :ok $ assoc files (decode-cirru-str raw-k) file
+          :examples $ []
+          :schema $ quote $ Fn CirruNode
+            -> $ Result (Map String schema/FileEntry) String
+        'parse-file-patch $ %{} 'CodeEntry (:doc |)
+          :code $ quote $ defn parse-file-patch (node)
+            match (parse-map-pairs node)
+              (:err msg) (Result :err msg)
+              (:ok pairs)
+                let
+                    init $ schema/FilePatch :ns None :removed-defs (#{}) :added-defs ({}) :changed-defs $ {}
+                  foldl pairs (Result :ok init)
+                    fn (acc pair)
+                      hint-fn $ Fn (Result schema/FilePatch String) (Tuple String CirruNode)
+                        -> $ Result schema/FilePatch String
+                      match acc
+                        (:err msg) (Result :err msg)
+                        (:ok fp)
+                          let[] (k v) pair $ match k
+                            |:ns $ match (parse-code-entry v)
+                              (:err msg) (Result :err msg)
+                              (:ok entry)
+                                Result :ok $ assoc fp :ns $ Some entry
+                            |:removed-defs $ match (parse-set-strings v)
+                              (:err msg) (Result :err msg)
+                              (:ok s)
+                                Result :ok $ assoc fp :removed-defs s
+                            |:added-defs $ match (parse-code-map v)
+                              (:err msg) (Result :err msg)
+                              (:ok m)
+                                Result :ok $ assoc fp :added-defs m
+                            |:changed-defs $ match (parse-code-map v)
+                              (:err msg) (Result :err msg)
+                              (:ok m)
+                                Result :ok $ assoc fp :changed-defs m
+                            _ $ Result :ok fp
+          :examples $ []
+          :schema $ quote $ Fn CirruNode
+            -> $ Result schema/FilePatch String
+        'parse-kv-pairs $ %{} 'CodeEntry (:doc |)
+          :code $ quote $ defn parse-kv-pairs (items)
+            foldl items
+              Result :ok $ assert-type ([])
+                List $ Tuple String CirruNode
+              fn (acc item)
+                hint-fn $ Fn
+                  Result
+                    List $ Tuple String CirruNode
+                    , String
+                  , CirruNode $ ->
+                    Result
+                      List $ Tuple String CirruNode
+                      , String
+                match acc
+                  (:err msg) (Result :err msg)
+                  (:ok pairs)
+                    match item
+                      (String s)
+                        Result :err $ str "|Expected key-value pair list, got leaf: " s
+                      (List entry)
+                        if
+                          not= 2 $ count entry
+                          Result :err "|Expected key-value pair of length 2"
+                          match
+                            .unwrap $ get entry 0
+                            (List _) (Result :err "|Expected leaf key in key-value pair")
+                            (String k)
+                              Result :ok $ append pairs $ decode-map-as
+                                [] k $ .unwrap $ get entry 1
+                                Tuple String CirruNode
+          :examples $ []
+          :schema $ quote $ Fn (List CirruNode)
+            -> $ Result
+              List $ Tuple String CirruNode
+              , String
+        'parse-map-pairs $ %{} 'CodeEntry (:doc |)
+          :code $ quote $ defn parse-map-pairs (node)
+            match node
+              (String s)
+                Result :err $ str "|Expected map {}, got leaf: " s
+              (List xs)
+                match (first xs)
+                  (:none) (Result :err "|Expected map {}, got empty list")
+                  (:some head)
+                    match head
+                      (List _) (Result :err "|Expected map head {}")
+                      (String tag)
+                        if (= tag |{})
+                          parse-kv-pairs $ rest xs
+                          Result :err $ str "|Expected map head {}, got: " tag
+          :examples $ []
+          :schema $ quote $ Fn CirruNode
+            -> $ Result
+              List $ Tuple String CirruNode
+              , String
+        'parse-patch-text $ %{} 'CodeEntry (:doc |)
+          :code $ quote $ defn parse-patch-text (text)
+            match (try-parse-cirru-list text)
+              (:err msg) (Result :err msg)
+              (:ok roots)
+                match (first roots)
+                  (:none) (Result :err "|Empty patch text")
+                  (:some root)
+                    match (parse-map-pairs root)
+                      (:err msg) (Result :err msg)
+                      (:ok pairs)
+                        let
+                            init $ schema/SnapshotPatch :removed (#{}) :added ({}) :changed $ {}
+                          foldl pairs (Result :ok init)
+                            fn (acc pair)
+                              hint-fn $ Fn (Result schema/SnapshotPatch String) (Tuple String CirruNode)
+                                -> $ Result schema/SnapshotPatch String
+                              match acc
+                                (:err msg) (Result :err msg)
+                                (:ok p)
+                                  let[] (k v) pair $ match k
+                                    |:removed $ match (parse-set-strings v)
+                                      (:err msg) (Result :err msg)
+                                      (:ok s)
+                                        Result :ok $ assoc p :removed s
+                                    |:added $ match (parse-file-map v)
+                                      (:err msg) (Result :err msg)
+                                      (:ok m)
+                                        Result :ok $ assoc p :added m
+                                    |:changed $ match (parse-map-pairs v)
+                                      (:err msg) (Result :err msg)
+                                      (:ok cpairs)
+                                        let
+                                            parsed $ foldl cpairs
+                                              Result :ok $ assert-type ({}) (Map String schema/FilePatch)
+                                              fn (cacc cpair)
+                                                hint-fn $ Fn
+                                                  Result (Map String schema/FilePatch) String
+                                                  Tuple String CirruNode
+                                                  -> $ Result (Map String schema/FilePatch) String
+                                                match cacc
+                                                  (:err msg) (Result :err msg)
+                                                  (:ok cm)
+                                                    let[] (ck cv) cpair $ match (parse-file-patch cv)
+                                                      (:err msg) (Result :err msg)
+                                                      (:ok fp)
+                                                        Result :ok $ assoc cm (decode-cirru-str ck) fp
+                                          match parsed
+                                            (:err msg) (Result :err msg)
+                                            (:ok cm)
+                                              Result :ok $ assoc p :changed cm
+                                    _ $ Result :ok p
+          :examples $ []
+          :schema $ quote $ Fn String
+            -> $ Result schema/SnapshotPatch String
+        'parse-set-strings $ %{} 'CodeEntry (:doc |)
+          :code $ quote $ defn parse-set-strings (node)
+            match node
+              (String s)
+                Result :err $ str "|Expected set #{}, got leaf: " s
+              (List xs)
+                match (first xs)
+                  (:none) (Result :err "|Expected set #{}, got empty list")
+                  (:some head)
+                    match head
+                      (List _) (Result :err "|Expected set head #{}")
+                      (String h)
+                        if (not= h |#{})
+                          Result :err $ str "|Expected set head #{}, got: " h
+                          foldl (rest xs)
+                            Result :ok $ assert-type (#{}) (Set String)
+                            fn (acc item)
+                              hint-fn $ Fn
+                                Result (Set String) String
+                                , CirruNode $ ->
+                                  Result (Set String) String
+                              match acc
+                                (:err msg) (Result :err msg)
+                                (:ok s)
+                                  match item
+                                    (List _) (Result :err "|Expected string leaf in set")
+                                    (String tok)
+                                      Result :ok $ include s $ decode-cirru-str tok
+          :examples $ []
+          :schema $ quote $ Fn CirruNode
+            -> $ Result (Set String) String
+        'parse-snapshot-text $ %{} 'CodeEntry (:doc |)
+          :code $ quote $ defn parse-snapshot-text (text)
+            match (try-parse-cirru-list text)
+              (:err msg) (Result :err msg)
+              (:ok roots)
+                match (first roots)
+                  (:none) (Result :err "|Empty snapshot text")
+                  (:some root)
+                    match (parse-map-pairs root)
+                      (:err msg) (Result :err msg)
+                      (:ok pairs)
+                        let
+                            init $ schema/SnapshotData :package | :files ({}) :extra $ {}
+                          foldl pairs (Result :ok init)
+                            fn (acc pair)
+                              hint-fn $ Fn (Result schema/SnapshotData String) (Tuple String CirruNode)
+                                -> $ Result schema/SnapshotData String
+                              match acc
+                                (:err msg) (Result :err msg)
+                                (:ok snap)
+                                  let[] (k v) pair $ match k
+                                    |:package $ match v
+                                      (String s)
+                                        Result :ok $ assoc snap :package $ decode-cirru-str s
+                                      (List _) (Result :err "|Expected string :package")
+                                    |:files $ match (parse-file-map v)
+                                      (:err msg) (Result :err msg)
+                                      (:ok files)
+                                        Result :ok $ assoc snap :files files
+                                    _ $ Result :ok $ assoc snap :extra
+                                      assoc (:extra snap) k v
+          :examples $ []
+          :schema $ quote $ Fn String
+            -> $ Result schema/SnapshotData String
+        'parse-struct-pairs $ %{} 'CodeEntry (:doc |)
+          :code $ quote $ defn parse-struct-pairs (node expected-name)
+            match node
+              (String s)
+                Result :err $ str "|Expected struct %{}, got leaf: " s
+              (List xs)
+                if
+                  < (count xs) 2
+                  Result :err "|Expected struct %{} with name"
+                  let
+                      head $ .unwrap $ get xs 0
+                      sname $ .unwrap $ get xs 1
+                    match head
+                      (List _) (Result :err "|Expected %{} struct head")
+                      (String h)
+                        if (not= h |%{})
+                          Result :err $ str "|Expected %{} struct head, got: " h
+                          match sname
+                            (List _) (Result :err "|Expected struct name leaf")
+                            (String raw-name)
+                              if
+                                or
+                                  = raw-name $ str |' expected-name
+                                  = raw-name $ str |: expected-name
+                                parse-kv-pairs $ slice xs 2
+                                Result :err $ str "|Expected struct " expected-name "|, got: " raw-name
+          :examples $ []
+          :schema $ quote $ Fn CirruNode String
+            -> $ Result
+              List $ Tuple String CirruNode
+              , String
+        'serialize-patch $ %{} 'CodeEntry (:doc |)
+          :code $ quote $ defn serialize-patch (patch)
+            format-cirru-doc $ encode-patch patch
+          :examples $ []
+          :schema $ quote $ Fn schema/SnapshotPatch (-> String)
       :ns $ %{} 'NsEntry (:doc |)
         :code $ quote $ ns app.persistence
           :require $ app.schema :as schema
     'app.schema $ %{} 'FileEntry
       :defs $ {}
         'CodeEntry $ %{} 'CodeEntry (:doc |)
-          :code $ quote $ defstruct CodeEntry (:doc Dynamic) (:code Dynamic)
+          :code $ quote $ defstruct CodeEntry (:doc String)
+            :code $ List CirruNode
+            :extra $ Map String CirruNode
           :examples $ []
           :schema $ quote StructDef
         'DefinitionPathPart $ %{} 'CodeEntry (:doc |)
           :code $ quote $ defunion DefinitionPathPart String Tag
           :examples $ []
           :schema $ quote UnionDef
+        'EditorState $ %{} 'CodeEntry (:doc |)
+          :code $ quote $ defstruct EditorState
+            :focus $ List Number
+            :clipboard $ List CirruNode
+            :def-path $ List app.schema/DefinitionPathPart
+            :pointer Number
+            :stack $ List $ List app.schema/DefinitionPathPart
+            :picker-mode? Bool
+          :examples $ []
+          :schema $ quote StructDef
         'FileEntry $ %{} 'CodeEntry (:doc |)
-          :code $ quote $ defstruct FileEntry (:ns Dynamic) (:defs Dynamic)
+          :code $ quote $ defstruct FileEntry (:ns app.schema/CodeEntry)
+            :defs $ Map String app.schema/CodeEntry
+            :extra $ Map String CirruNode
+          :examples $ []
+          :schema $ quote StructDef
+        'FilePatch $ %{} 'CodeEntry (:doc |)
+          :code $ quote $ defstruct FilePatch
+            :ns $ Option app.schema/CodeEntry
+            :removed-defs $ Set String
+            :added-defs $ Map String app.schema/CodeEntry
+            :changed-defs $ Map String app.schema/CodeEntry
+          :examples $ []
+          :schema $ quote StructDef
+        'KeyEvent $ %{} 'CodeEntry (:doc |)
+          :code $ quote $ defstruct KeyEvent (:key String) (:key-code Number) (:meta? Bool) (:ctrl? Bool) (:shift? Bool)
           :examples $ []
           :schema $ quote StructDef
         'Op $ %{} 'CodeEntry
           :doc "|Application actions used by UI callbacks. Dispatch also accepts legacy anonymous actions at the Phlox and Respo boundary."
           :code $ quote $ defenum Op
-            :states (List respo.schema/CoordKey) Dynamic
+            :states (List respo.schema/CoordKey) respo.schema/StateValue
+            :phlox-states (List phlox.schema/PhloxChildKey) phlox.schema/PhloxPropValue
             :ok
-            :load-files $ Map Tag Dynamic
-            :files-synced $ Map String Dynamic
-            :router $ Map Tag Dynamic
+            :load-files app.schema/SnapshotData
+            :files-synced $ Map String app.schema/FileEntry
+            :router app.schema/RouterState
             :stack-pointer Number
             :pointer-down Number
             :pointer-up Number
@@ -3701,39 +4478,67 @@
             :effect-goto-def String
           :examples $ []
           :schema $ quote EnumDef
+        'RouterState $ %{} 'CodeEntry (:doc |)
+          :code $ quote $ defstruct RouterState (:name Tag)
+            :data $ Option $ List String
+          :examples $ []
+          :schema $ quote StructDef
+        'SnapshotData $ %{} 'CodeEntry (:doc |)
+          :code $ quote $ defstruct SnapshotData (:package String)
+            :files $ Map String app.schema/FileEntry
+            :extra $ Map String CirruNode
+          :examples $ []
+          :schema $ quote StructDef
+        'SnapshotPatch $ %{} 'CodeEntry (:doc |)
+          :code $ quote $ defstruct SnapshotPatch
+            :removed $ Set String
+            :added $ Map String app.schema/FileEntry
+            :changed $ Map String app.schema/FilePatch
+          :examples $ []
+          :schema $ quote StructDef
+        'Store $ %{} 'CodeEntry (:doc |)
+          :code $ quote $ defstruct Store (:states respo.schema/States)
+            :phlox-states $ Map phlox.schema/PhloxChildKey phlox.schema/PhloxPropValue
+            :saved-files $ Map String app.schema/FileEntry
+            :package String
+            :files $ Map String app.schema/FileEntry
+            :warning $ Option String
+            :editor app.schema/EditorState
+            :router app.schema/RouterState
+            :deps-tree $ Option $ Map (List String)
+              List $ Tuple String String Tag
+          :examples $ []
+          :schema $ quote StructDef
         'assoc-definition $ %{} 'CodeEntry
           :doc "|替换选定 CodeEntry，保留原 FileEntry Struct 的身份与额外字段；定义值检查为 Struct，文件/定义 Map 不重建整图或伪造闭合 schema。"
           :code $ quote $ defn assoc-definition (files path entry)
-            let
-                ns-name $ decode-map-as
-                  .unwrap $ get path 0
-                  , 'String
-                kind $ decode-map-as
-                  .unwrap $ get path 1
-                  , 'Tag
-              if
-                and (map? files) (struct? entry)
-                let
-                    file $ .unwrap $ get files ns-name
-                    fields $ entry-fields file
-                  if (struct? file)
-                    match kind
-                      :ns $ assoc files ns-name $ &struct:assoc file :ns entry
-                      :defs $ let
-                          name $ decode-map-as
-                            .unwrap $ get path 2
-                            , 'String
-                          defs $ .unwrap $ get fields :defs
-                        if (map? defs)
-                          assoc files ns-name $ &struct:assoc file :defs $ assoc defs name entry
-                          raise "|Expected a definition map"
-                      _ $ raise "|Unknown definition path kind"
-                    raise "|Expected a Snapshot file Struct"
-                raise "|Expected a file map and definition Struct"
+            match (get path 0)
+              (:none) (raise "|Missing namespace in definition path")
+              (:some p0)
+                match p0
+                  (Tag _) (raise "|Expected String namespace in definition path")
+                  (String ns-name)
+                    let
+                        file $ .unwrap $ get files ns-name
+                      match (get path 1)
+                        (:none) (raise "|Missing section in definition path")
+                        (:some p1)
+                          match p1
+                            (String _) (raise "|Expected Tag section in definition path")
+                            (Tag kind)
+                              match kind
+                                :ns $ assoc files ns-name $ assoc file :ns entry
+                                :defs $ match (get path 2)
+                                  (:none) (raise "|Missing definition name in path")
+                                  (:some p2)
+                                    match p2
+                                      (Tag _) (raise "|Expected String definition name in path")
+                                      (String def-name)
+                                        assoc files ns-name $ assoc file :defs $ assoc (:defs file) def-name entry
+                                _ $ raise "|Unknown definition path kind"
           :examples $ []
-          :schema $ quote $ Fn Dynamic (List DefinitionPathPart) Dynamic
-            -> $ Map Dynamic Dynamic
-            :open :decode
+          :schema $ quote $ Fn (Map String FileEntry) (List DefinitionPathPart) CodeEntry
+            -> $ Map String FileEntry
         'code-at-focus $ %{} 'CodeEntry (:doc |)
           :code $ quote $ defn code-at-focus (node focus)
             match (first focus)
@@ -3762,111 +4567,89 @@
                 code-at-focus tree $ [] 1 1 0
               assert= None $ code-at-focus tree $ [] 1 2
             :tags $ #{} :unit
+        'current-def-path $ %{} 'CodeEntry (:doc |)
+          :code $ quote $ defn current-def-path (editor)
+            .unwrap-or
+              get (:stack editor) (:pointer editor)
+              []
+          :examples $ []
+          :schema $ quote $ Fn EditorState
+            -> $ List DefinitionPathPart
         'definition-at $ %{} 'CodeEntry
           :doc "|显式沿文件 Map 和 FileEntry Struct 读取 ns/defs 路径；只验证实际使用的节点，不对每次按键遍历整个文件图，也不让 get-in 跨 Struct。"
           :code $ quote $ defn definition-at (files path)
-            let
-                ns-name $ decode-map-as
-                  .unwrap $ get path 0
-                  , 'String
-                kind $ decode-map-as
-                  .unwrap $ get path 1
-                  , 'Tag
-              if (map? files)
-                match (get files ns-name)
-                  (:none) None
-                  (:some file)
-                    let
-                        fields $ entry-fields file
-                      match kind
-                        :ns $ get fields :ns
-                        :defs $ let
-                            name $ decode-map-as
-                              .unwrap $ get path 2
-                              , 'String
-                            defs $ .unwrap $ get fields :defs
-                          if (map? defs) (get defs name) (raise "|Expected a definition map")
-                        _ $ raise "|Unknown definition path kind"
-                raise "|Expected a Snapshot file map"
+            match (get path 0)
+              (:none) None
+              (:some p0)
+                match p0
+                  (Tag _) None
+                  (String ns-name)
+                    match (get files ns-name)
+                      (:none) None
+                      (:some file)
+                        match (get path 1)
+                          (:none) None
+                          (:some p1)
+                            match p1
+                              (String _) None
+                              (Tag kind)
+                                match kind
+                                  :ns $ Some $ :ns file
+                                  :defs $ match (get path 2)
+                                    (:none) None
+                                    (:some p2)
+                                      match p2
+                                        (Tag _) None
+                                        (String def-name)
+                                          get (:defs file) def-name
+                                  _ None
           :examples $ []
-          :schema $ quote $ Fn Dynamic (List DefinitionPathPart)
-            -> $ Option Dynamic
-            :open :decode
+          :schema $ quote $ Fn (Map String FileEntry) (List DefinitionPathPart)
+            -> $ Option CodeEntry
         'dissoc-definition $ %{} 'CodeEntry (:doc |)
           :code $ quote $ defn dissoc-definition (files path)
-            let
-                ns-name $ decode-map-as
-                  .unwrap $ get path 0
-                  , 'String
-                kind $ decode-map-as
-                  .unwrap $ get path 1
-                  , 'Tag
-              if (map? files)
-                match kind
-                  :ns $ dissoc files ns-name
-                  :defs $ match (get files ns-name)
-                    (:none) files
-                    (:some file)
-                      let
-                          fields $ entry-fields file
-                          name $ decode-map-as
-                            .unwrap $ get path 2
-                            , 'String
-                          defs $ .unwrap $ get fields :defs
-                        if
-                          and (struct? file) (map? defs)
-                          assoc files ns-name $ &struct:assoc file :defs $ dissoc defs name
-                          raise "|Expected a file Struct with a definition map"
-                  _ $ raise "|Unknown definition path kind"
-                raise "|Expected a Snapshot file map"
+            match (get path 0)
+              (:none) (raise "|Missing namespace in definition path")
+              (:some p0)
+                match p0
+                  (Tag _) (raise "|Expected String namespace in definition path")
+                  (String ns-name)
+                    let
+                        file $ .unwrap $ get files ns-name
+                      match (get path 1)
+                        (:none) (raise "|Missing section in definition path")
+                        (:some p1)
+                          match p1
+                            (String _) (raise "|Expected Tag section in definition path")
+                            (Tag kind)
+                              match kind
+                                :defs $ match (get path 2)
+                                  (:none) (raise "|Missing definition name in path")
+                                  (:some p2)
+                                    match p2
+                                      (Tag _) (raise "|Expected String definition name in path")
+                                      (String def-name)
+                                        assoc files ns-name $ assoc file :defs $ dissoc (:defs file) def-name
+                                _ $ raise "|Unknown definition path kind"
           :examples $ []
-          :schema $ quote $ Fn Dynamic (List DefinitionPathPart)
-            -> $ Map Dynamic Dynamic
-            :open :decode
-        'entry-fields $ %{} 'CodeEntry
-          :doc "|只在原生/JS Snapshot 数据入口检查实际 Struct，再以开放字段 Map 读取；不是伪装成完整 CodeEntry/FileEntry 的断言。"
-          :code $ quote $ defn entry-fields (entry)
-            if (struct? entry) (&struct:to-map entry) (raise "|Expected a Snapshot entry Struct")
+          :schema $ quote $ Fn (Map String FileEntry) (List DefinitionPathPart)
+            -> $ Map String FileEntry
+        'empty-code-entry $ %{} 'CodeEntry (:doc |)
+          :code $ quote $ defn empty-code-entry (doc code)
+            CodeEntry :doc doc :code code :extra $ {}
           :examples $ []
-          :schema $ quote $ Fn Entry
-            -> $ Map Tag Dynamic
-            :generics Entry
-            :open :decode
+          :schema $ quote $ Fn String (List CirruNode) (-> CodeEntry)
+        'empty-file-entry $ %{} 'CodeEntry (:doc |)
+          :code $ quote $ defn empty-file-entry (ns-entry defs)
+            FileEntry :ns ns-entry :defs defs :extra $ {}
+          :examples $ []
+          :schema $ quote $ Fn CodeEntry (Map String CodeEntry) (-> FileEntry)
         'entry-tree $ %{} 'CodeEntry
           :doc "|读取载入转换后的 quote Enum 树。Struct 字段显式读取，不让 get-in 跨 Struct，也不吞掉缺失或错误的代码载荷。"
-          :code $ quote $ defn entry-tree (entry)
-            let
-                code $ .unwrap $ get (entry-fields entry) :code
-              if (enum? code)
-                if
-                  = 'quote $ decode-map-as
-                    .unwrap $ get code 0
-                    , 'Symbol
-                  decode-map-as
-                    .unwrap $ get code 1
-                    List calcit.core/CirruNode
-                  raise "|Expected quote code Enum"
-                raise "|Expected transformed Snapshot code Enum"
+          :code $ quote $ defn entry-tree (entry) (:code entry)
           :examples $ []
-          :schema $ quote $ Fn Entry
+          :schema $ quote $ Fn CodeEntry
             -> $ List CirruNode
-            :generics Entry
-            :open :decode
-        'event-field $ %{} 'CodeEntry
-          :doc "|Read one event field as an Option. Respo passes RespoEvent structs, Phlox passes maps, and host fields may be nil."
-          :code $ quote $ defn event-field (e field)
-            let
-                fields $ if (struct? e) (&struct:to-map e)
-                  decode-map-as e $ Map Tag Dynamic
-              match (get fields field)
-                (:some value)
-                  if (nil? value) None $ Some value
-                (:none) None
-          :examples $ []
-          :schema $ quote $ Fn Event Tag
-            -> $ Option Dynamic
-            :generics Event
-            :open :decode
         'inline $ %{} 'CodeEntry (:doc |)
           :code $ quote $ defmacro inline (path)
             read-file $ str |data/ path
@@ -3881,29 +4664,26 @@
           :schema $ quote $ Fn (Map K V) K
             -> $ Option V
             :generics K V
-        'path-value $ %{} 'CodeEntry
-          :doc "|Nested read for optional paths: a missing path or a wrong shape reads as None."
-          :code $ quote $ defn path-value (base path)
-            match (get-in base path)
-              (:ok value) (Some value)
-              (:err _error) None
+        'path-part-string $ %{} 'CodeEntry (:doc |)
+          :code $ quote $ defn path-part-string (part)
+            match part
+              (String s) s
+              (Tag t) (str t)
           :examples $ []
-          :schema $ quote $ Fn Base (List Part)
-            -> $ Option Dynamic
-            :generics Base Part
+          :schema $ quote $ Fn DefinitionPathPart (-> String)
         'rename-entry $ %{} 'CodeEntry (:doc |)
           :code $ quote $ defn rename-entry (entry name)
             let
-                tree $ entry-tree entry
-              if (struct? entry)
-                match
-                  .unwrap $ get tree 1
-                  (String _)
-                    &struct:assoc entry :code $ :: 'quote $ assoc tree 1 name
-                  (List _) (raise "|Expected a named Snapshot code entry")
-                raise "|Expected a named Snapshot code entry"
+                tree $ :code entry
+              match (get tree 1)
+                (:none) (raise "|Expected a named Snapshot code entry")
+                (:some first-arg)
+                  match first-arg
+                    (String _)
+                      assoc entry :code $ assoc tree 1 name
+                    (List _) (raise "|Expected a named Snapshot code entry")
           :examples $ []
-          :schema $ quote $ Fn Input String (-> AnyStruct) (:generics Input) (:open :reflect)
+          :schema $ quote $ Fn CodeEntry String (-> CodeEntry)
         'replace-node-op $ %{} 'CodeEntry (:doc |)
           :code $ quote $ defn replace-node-op (focus node)
             Op :cirru-edit-node $ decode-map-as ([] focus node)
@@ -3913,26 +4693,19 @@
         'store $ %{} 'CodeEntry (:doc |)
           :code $ quote $ def store
             let
-                files $ {}
-              {}
-                :states $ {}
-                :dom-states $ {} $ :cursor ([] :dom)
-                :saved-files files
-                :package |
-                :files files
-                :configs $ {}
-                :warning nil
-                :editor $ {}
-                  :focus $ []
-                  :clipboard $ []
-                  :def-path $ []
-                  :pointer 0
-                  :stack $ []
-                  :picker-mode? false
-                :router $ {} $ :name :editor
-                :deps-tree nil
+                files $ assert-type ({}) (Map String FileEntry)
+                states $ assert-type ({}) respo.schema/States
+                phlox-states $ assert-type ({}) (Map phlox.schema/PhloxChildKey phlox.schema/PhloxPropValue)
+                empty-focus $ assert-type ([]) (List Number)
+                empty-clip $ assert-type ([]) (List CirruNode)
+                empty-path $ assert-type ([]) (List DefinitionPathPart)
+                empty-stack $ assert-type ([])
+                  List $ List DefinitionPathPart
+                editor $ EditorState :focus empty-focus :clipboard empty-clip :def-path empty-path :pointer 0 :stack empty-stack :picker-mode? false
+                router $ RouterState :name :editor :data None
+              Store :states states :phlox-states phlox-states :saved-files files :package | :files files :warning None :editor editor :router router :deps-tree None
           :examples $ []
-          :schema $ quote $ Map Tag Dynamic
+          :schema $ quote Store
         'update-token-op $ %{} 'CodeEntry (:doc |)
           :code $ quote $ defn update-token-op (focus token)
             cirru-editor.schema/EditOp :update-token $ decode-map-as ([] focus token)
@@ -3964,16 +4737,10 @@
                 |/compact-inc $ match method
                   :PUT $ let
                       body request-body
-                      changes $ decode-map-as (parse-cirru-edn body) (Map Tag Dynamic)
-                      new-compact-data $ patch-compact-data
-                        decode-map-as
-                          parse-cirru-edn $ read-file |calcit.cirru
-                          Map Tag Dynamic
-                        , changes
-                    write-file |calcit.cirru $ format-cirru-edn new-compact-data
+                      new-compact-text $ patch-compact-data (read-file |calcit.cirru) body
+                    write-file |calcit.cirru new-compact-text
                     write-file |.calcit-inc.cirru body
                     println "|wrote to" |.calcit-inc.cirru |and |calcit.cirru
-                    ; println |data $ :body req
                     http.core/Response :code 200 :headers cors-headers :body $ format-cirru-edn $ {} (:ok? true) (:data |wrote)
                   :OPTIONS $ http.core/Response :code 200 :headers cors-headers :body |OK
                   _ $ do (println "|Unknown method" method)
@@ -3984,10 +4751,12 @@
           :examples $ []
           :schema $ quote $ Fn http.core/Request (-> http.core/Response) (:features :io)
         'patch-compact-data $ %{} 'CodeEntry (:doc |)
-          :code $ quote $ defn patch-compact-data (compact-data inc-changes) (persistence/apply-patch compact-data inc-changes)
+          :code $ quote $ defn patch-compact-data (snapshot-text patch-text)
+            match (persistence/apply-patch-text snapshot-text patch-text)
+              (:ok updated) updated
+              (:err msg) (raise msg)
           :examples $ []
-          :schema $ quote $ Fn (Map Tag Dynamic) (Map Tag Dynamic)
-            -> $ Map Tag Dynamic
+          :schema $ quote $ Fn String String (-> String)
         'reload! $ %{} 'CodeEntry (:doc |)
           :code $ quote $ defn reload! () (println |reload...)
           :examples $ []
@@ -4029,91 +4798,85 @@
           :doc "|对选定定义应用单个 Cirru editor Enum；只检查选定文件/定义，保留 Struct 元数据，回写实际树、焦点、剪贴板和 warning。"
           :code $ quote $ defn apply-cirru-edit (store operation)
             let
-                editor $ decode-map-as
-                  .unwrap-or (schema/map-field store :editor) ({})
-                  Map Tag Dynamic
-                pointer $ decode-map-as
-                  .unwrap-or (schema/map-field editor :pointer) 0
-                  , 'Number
-                path $ decode-map-as
-                  .unwrap-or
-                    app.schema/path-value editor $ [] :stack pointer
-                    []
-                  List app.schema/DefinitionPathPart
-                files $ .unwrap-or (schema/map-field store :files) ({})
+                editor $ :editor store
+                path $ schema/current-def-path editor
+                files $ :files store
                 selected $ if (empty? path) None $ schema/definition-at files path
               match selected
                 (:none)
-                  assoc store :warning $ str "|target not found at: " path
+                  assoc store :warning $ Some $ str "|target not found at: " path
                 (:some entry)
-                  if (struct? entry)
-                    let
-                        previous-focus $ decode-map-as
-                          .unwrap-or (schema/map-field editor :focus) ([])
-                          List Number
-                        snapshot $ {}
-                          :tree $ schema/entry-tree entry
-                          :clipboard $ .unwrap-or (schema/map-field editor :clipboard) ([])
-                          :focus previous-focus
-                        result $ cirru-edit snapshot operation
-                        tree $ decode-map-as
-                          .unwrap $ schema/map-field result :tree
-                          List calcit.core/CirruNode
-                        focus $ decode-map-as
-                          match (schema/event-field result :focus)
-                            (:some value) value
-                            (:none) previous-focus
-                          List Number
-                        next-entry $ &struct:assoc entry :code $ :: 'quote tree
-                      -> store
-                        assoc :files $ schema/assoc-definition files path next-entry
-                        assoc :editor $ -> editor (assoc :focus focus)
-                          assoc :clipboard $ .unwrap-or (schema/map-field result :clipboard) ([])
-                        assoc :warning $ .unwrap-or (schema/map-field result :warning) |
-                    assoc store :warning $ str "|target not found at: " path
+                  let
+                      previous-focus $ :focus editor
+                      snapshot $ assert-type
+                        {}
+                          :tree $ cirru->state $ :code entry
+                          :clipboard $ cirru->state $ :clipboard editor
+                          :focus $ map previous-focus $ fn (n) (assert-type n respo.schema/StateValue)
+                        , cirru-schema/Store
+                      result $ edit-typed snapshot operation
+                      tree $ match (get result :tree)
+                        (:some v) (state->cirru-list v)
+                        (:none) (:code entry)
+                      focus $ match (get result :focus)
+                        (:some v) (state->focus v previous-focus)
+                        (:none) previous-focus
+                      clipboard $ match (get result :clipboard)
+                        (:some v) (state->cirru-list v)
+                        (:none) ([])
+                      warning $ match (get result :warning)
+                        (:some v)
+                          match v
+                            (String s)
+                              if (empty? s) None $ Some s
+                            _ None
+                        (:none) None
+                      next-entry $ assoc entry :code tree
+                    -> store
+                      assoc :files $ schema/assoc-definition files path next-entry
+                      assoc :editor $ -> editor (assoc :focus focus) (assoc :clipboard clipboard)
+                      assoc :warning warning
           :examples $ []
-          :schema $ quote $ Fn (Map Tag Dynamic) AnyEnum
-            -> $ Map Tag Dynamic
-            :features :io
-            :open :decode
+          :schema $ quote $ Fn schema/Store cirru-schema/EditOp (-> schema/Store)
           :tests $ [] $ %{} 'TestEntry
             :name |edits-copy-and-node-replacement-preserve-metadata
             :code $ quote $ let
-                raw $ decode-map-as
-                  parse-cirru-edn "|{} $ :files $ {}\n  |app.demo $ %{} :FileEntry (:extra |file-kept)\n    :ns $ %{} :CodeEntry (:doc |namespace)\n      :code $ quote $ ns app.demo\n    :defs $ {}\n      |main $ %{} :CodeEntry (:doc |kept-doc) (:schema 'String) (:tests $ [] |kept-test)\n        :code $ quote $ defn main () (println |old)"
-                  Map Tag Dynamic
-                loaded $ app.fetch/transform-cirru-quoted raw
-                path $ [] |app.demo :defs |main
+                loaded $ app.fetch/transform-cirru-quoted "|{} $ :files $ {}\n  |app.demo $ %{} :FileEntry (:extra |file-kept)\n    :ns $ %{} :CodeEntry (:doc |namespace)\n      :code $ quote $ ns app.demo\n    :defs $ {}\n      |main $ %{} :CodeEntry (:doc |kept-doc) (:schema 'String) (:tests $ [] |kept-test)\n        :code $ quote $ defn main () (println |old)"
+                path $ assert-type ([] |app.demo :defs |main) (List schema/DefinitionPathPart)
                 initial $ -> schema/store
-                  assoc :files $ .unwrap $ schema/map-field loaded :files
-                  assoc :editor $ {} (:pointer 0)
-                    :stack $ [] path
-                    :focus $ [] 3 1
-                    :clipboard $ []
-                    :picker-mode? false
-                edited $ updater initial $ :: :call-cirru-edit
-                  :: :update-token $ [] ([] 3 1) ||new
-                copied $ updater edited $ :: :call-cirru-edit
-                  :: :command-copy $ [] 3
-                replaced $ updater copied $ :: :cirru-edit-node
-                  [] ([] 3 1) ||again
-                files $ .unwrap $ schema/map-field replaced :files
+                  assoc :files $ :files loaded
+                  assoc :editor $ schema/EditorState :pointer 0 :stack ([] path) :focus ([] 3 1) :clipboard ([]) :def-path ([]) :picker-mode? false
+                edited $ updater initial $ schema/Op :call-cirru-edit
+                  schema/update-token-op ([] 3 1) ||new
+                copied $ updater edited $ schema/Op :call-cirru-edit
+                  cirru-editor.schema/EditOp :command-copy $ [] 3
+                replaced $ updater copied $ schema/replace-node-op ([] 3 1) ||again
+                files $ :files replaced
                 entry $ .unwrap $ schema/definition-at files path
-                fields $ schema/entry-fields entry
-              assert= (Some ||again)
-                app.schema/path-value (schema/entry-tree entry) ([] 3 1)
-              assert= (Some |kept-doc) (schema/map-field fields :doc)
-              assert= (Some 'String) (schema/map-field fields :schema)
               assert=
-                Some $ [] |kept-test
-                schema/map-field fields :tests
+                Some $ assert-type ||again CirruNode
+                schema/code-at-focus (:code entry) ([] 3 1)
+              assert= |kept-doc $ :doc entry
               assert=
-                Some $ [] |println ||new
-                app.schema/path-value replaced $ [] :editor :clipboard
-              assert= (Some |file-kept)
+                Some $ assert-type |'String CirruNode
+                get (:extra entry) |:schema
+              assert=
+                Some $ assert-type ([] |[] ||kept-test) CirruNode
+                get (:extra entry) |:tests
+              assert= ([] |println ||new)
+                :clipboard $ :editor replaced
+              assert=
+                Some $ assert-type ||file-kept CirruNode
                 get
-                  schema/entry-fields $ .unwrap $ get files |app.demo
-                  , :extra
+                  :extra $ .unwrap $ get files |app.demo
+                  , |:extra
+        'cirru->state $ %{} 'CodeEntry (:doc |)
+          :code $ quote $ defn cirru->state (node)
+            match node
+              (String s) s
+              (List xs) (map xs cirru->state)
+          :examples $ []
+          :schema $ quote $ Fn CirruNode (-> respo.schema/StateValue)
         'replace-node $ %{} 'CodeEntry
           :doc "|按 Number 游标替换选定代码节点，经显式 Struct 寻址回写；不会将路径穿过 Struct 或丢弃定义的 schema/tests 等字段。"
           :code $ quote $ defn replace-node (store focus code)
@@ -4123,96 +4886,114 @@
                   raise "|The definition code root must remain an expression List"
                 (List _expression) &unit
             let
-                editor $ decode-map-as
-                  .unwrap-or (get store :editor) ({})
-                  Map Tag Dynamic
-                pointer $ decode-map-as
-                  .unwrap-or (get editor :pointer) 0
-                  , 'Number
-                path $ decode-map-as
-                  .unwrap-or
-                    app.schema/path-value editor $ [] :stack pointer
-                    []
-                  List app.schema/DefinitionPathPart
-                files $ .unwrap-or (get store :files) ({})
+                editor $ :editor store
+                path $ schema/current-def-path editor
+                files $ :files store
                 selected $ if (empty? path) None $ schema/definition-at files path
               match selected
                 (:none)
-                  assoc store :warning $ str "|target not found at: " path
+                  assoc store :warning $ Some $ str "|target not found at: " path
                 (:some entry)
-                  if (struct? entry)
-                    let
-                        tree $ schema/entry-tree entry
-                        next-entry $ &struct:assoc entry :code $ :: 'quote (assoc-in tree focus code)
-                      assoc store :files $ schema/assoc-definition files path next-entry
-                    assoc store :warning $ str "|target not found at: " path
+                  let
+                      next-tree $ cirru-editor.schema/replace-node-at-path (:code entry) focus code
+                      next-list $ match next-tree
+                        (List xs) xs
+                        (String s)
+                          raise "|The definition code root must remain an expression List"
+                      next-entry $ assoc entry :code next-list
+                    assoc store :files $ schema/assoc-definition files path next-entry
           :examples $ []
-          :schema $ quote $ Fn (Map Tag Dynamic) (List Number) CirruNode
-            -> $ Map Tag Dynamic
-            :open :decode
+          :schema $ quote $ Fn schema/Store (List Number) CirruNode (-> schema/Store)
+        'state->cirru $ %{} 'CodeEntry (:doc |)
+          :code $ quote $ defn state->cirru (val)
+            match val
+              (String s) s
+              (List xs) (map xs state->cirru)
+              _ |
+          :examples $ []
+          :schema $ quote $ Fn respo.schema/StateValue (-> CirruNode)
+        'state->cirru-list $ %{} 'CodeEntry (:doc |)
+          :code $ quote $ defn state->cirru-list (val)
+            match val
+              (List xs) (map xs state->cirru)
+              _ $ []
+          :examples $ []
+          :schema $ quote $ Fn respo.schema/StateValue
+            -> $ List CirruNode
+        'state->focus $ %{} 'CodeEntry (:doc |)
+          :code $ quote $ defn state->focus (val fallback)
+            match val
+              (List xs)
+                foldl xs
+                  assert-type ([]) (List Number)
+                  fn (acc item)
+                    hint-fn $ Fn (List Number) respo.schema/StateValue $ -> (List Number)
+                    match item
+                      (Number n) (append acc n)
+                      _ acc
+              _ fallback
+          :examples $ []
+          :schema $ quote $ Fn respo.schema/StateValue (List Number)
+            -> $ List Number
+        'update-respo-states $ %{} 'CodeEntry (:doc |)
+          :code $ quote $ defn update-respo-states (states cursor new-state)
+            match (first cursor)
+              (:none) (assoc states :data new-state)
+              (:some key)
+                let
+                    k $ match key
+                      (Tag t) (assert-type t respo.schema/StateValue)
+                      (String s) (assert-type s respo.schema/StateValue)
+                      (Number n) (assert-type n respo.schema/StateValue)
+                    branch $ match (get states k)
+                      (:some v)
+                        match v
+                          (Map m) m
+                          _ $ assert-type ({}) respo.schema/States
+                      (:none)
+                        assert-type ({}) respo.schema/States
+                  assoc states k $ update-respo-states branch (rest cursor) new-state
+          :examples $ []
+          :schema $ quote $ Fn respo.schema/States (List respo.schema/CoordKey) respo.schema/StateValue (-> respo.schema/States)
         'updater $ %{} 'CodeEntry (:doc |)
           :code $ quote $ defn updater (store op)
             match op
               (:states cursor s)
-                update-states store
-                  decode-map-as cursor $ List Dynamic
-                  , s
+                assoc store :states $ update-respo-states (:states store) cursor s
+              (:phlox-states cursor data)
+                let
+                    wrapper $ assoc
+                      assert-type ({}) (Map phlox.schema/PhloxChildKey phlox.schema/PhloxPropValue)
+                      , :states $ :phlox-states store
+                    updated $ phlox-cursor/update-states wrapper cursor data
+                  assoc store :phlox-states $ phlox-util/prop-map-or updated :states $ {}
               (:load-files data)
                 -> store
-                  assoc :package $
-                    get data :package
-                    , .unwrap-or |
-                  assoc :configs $
-                    get data :configs
-                    , .unwrap-or $ {}
-                  assoc :files $
-                    get data :files
-                    , .unwrap-or $ {}
-                  assoc :saved-files $
-                    get data :files
-                    , .unwrap-or $ {}
-              (:files-synced files)
-                assoc store :saved-files $ decode-map-as files $ Map String Dynamic
+                  assoc :package $ :package data
+                  assoc :files $ :files data
+                  assoc :saved-files $ :files data
+              (:files-synced files) (assoc store :saved-files files)
               (:router r) (assoc store :router r)
               (:stack-pointer p)
-                assoc-in store ([] :editor :pointer) (decode-map-as p 'Number)
-              (:pointer-down idx)
+                assoc store :editor $ assoc (:editor store) :pointer p
+              (:pointer-down index)
                 let
-                    index $ decode-map-as idx 'Number
-                    editor $ decode-map-as
-                      .unwrap-or (get store :editor) ({})
-                      Map Tag Dynamic
-                    stack $ decode-map-as
-                      .unwrap-or (get editor :stack) ([])
-                      List Dynamic
-                    pointer $ decode-map-as
-                      .unwrap-or (get editor :pointer) 0
-                      , 'Number
+                    editor $ :editor store
+                    stack $ :stack editor
+                    pointer $ :pointer editor
                   if
                     >= index $ dec $ count stack
                     , store $ assoc store :editor $ assoc editor :pointer (inc pointer)
-              (:pointer-up idx)
+              (:pointer-up index)
                 let
-                    index $ decode-map-as idx 'Number
-                    editor $ decode-map-as
-                      .unwrap-or (get store :editor) ({})
-                      Map Tag Dynamic
-                    pointer $ decode-map-as
-                      .unwrap-or (get editor :pointer) 0
-                      , 'Number
+                    editor $ :editor store
+                    pointer $ :pointer editor
                   if (= 0 index) store $ assoc store :editor $ assoc editor :pointer (dec pointer)
-              (:pointer-shrink idx)
+              (:pointer-shrink index)
                 let
-                    index $ decode-map-as idx 'Number
-                    editor $ decode-map-as
-                      .unwrap-or (get store :editor) ({})
-                      Map Tag Dynamic
-                    stack $ decode-map-as
-                      .unwrap-or (get editor :stack) ([])
-                      List Dynamic
-                    pointer $ decode-map-as
-                      .unwrap-or (get editor :pointer) 0
-                      , 'Number
+                    editor $ :editor store
+                    stack $ :stack editor
+                    pointer $ :pointer editor
                   if (contains? stack index)
                     let
                         next-stack $ dissoc stack index
@@ -4223,30 +5004,14 @@
                               if (<= index pointer) (dec pointer) pointer
                       assoc store :editor $ -> editor (assoc :stack next-stack) (assoc :pointer next-pointer)
                     , store
-              (:call-cirru-edit op-data)
-                if (enum? op-data) (apply-cirru-edit store op-data) (raise "|Expected a Cirru editor operation Enum")
-              (:cirru-edit-node op-data)
+              (:call-cirru-edit edit-op) (apply-cirru-edit store edit-op)
+              (:cirru-edit-node pair)
+                let[] (focus code) pair $ replace-node store focus code
+              (:def-path path)
                 let
-                    args $ decode-map-as op-data $ List Dynamic
-                    focus $ decode-map-as
-                      .unwrap $ get args 0
-                      List Number
-                    code $ decode-map-as
-                      .unwrap $ get args 1
-                      , calcit.core/CirruNode
-                  replace-node store focus code
-              (:def-path op-data)
-                let
-                    path $ decode-map-as op-data $ List app.schema/DefinitionPathPart
-                    editor $ decode-map-as
-                      .unwrap-or (get store :editor) ({})
-                      Map Tag Dynamic
-                    pointer $ decode-map-as
-                      .unwrap-or (get editor :pointer) 0
-                      , 'Number
-                    stack $ decode-map-as
-                      .unwrap-or (get editor :stack) ([])
-                      List $ List app.schema/DefinitionPathPart
+                    editor $ :editor store
+                    pointer $ :pointer editor
+                    stack $ :stack editor
                     next-pointer $ inc pointer
                     next-editor $ if
                       and (contains? stack next-pointer)
@@ -4258,238 +5023,223 @@
                         assoc :pointer $ if (empty? stack) 0 next-pointer
                         assoc :stack $ if (empty? stack) ([] path) (&list:assoc-after stack pointer path)
                   -> store
-                    assoc :router $ {} $ :name :editor
+                    assoc :router $ schema/RouterState :name :editor :data None
                     assoc :editor next-editor
-              (:focus op-data)
-                assoc-in store ([] :editor :focus)
-                  decode-map-as op-data $ List Number
-              (:warn op-data) (assoc store :warning op-data)
-              (:ok) (assoc store :warning nil)
-              (:add-ns op-data)
+              (:focus next-focus)
+                assoc store :editor $ assoc (:editor store) :focus next-focus
+              (:warn msg)
+                assoc store :warning $ Some msg
+              (:ok) (assoc store :warning None)
+              (:add-ns name)
                 let
-                    name op-data
-                    files $ .unwrap-or (get store :files) ({})
-                  if (map? files)
-                    if (contains? files name)
-                      assoc store :warning $ str "|namespace already exists: " name
-                      assoc store :files $ assoc files name $ schema/FileEntry :ns
-                        schema/CodeEntry :doc | :code $ :: 'quote $ [] |ns name
-                        , :defs ({})
-                    raise "|Expected a Snapshot file map"
-              (:rm-ns op-data)
-                if (nil? op-data) store $ assoc store :files $ schema/dissoc-definition
-                  .unwrap-or (get store :files) ({})
-                  [] (decode-map-as op-data 'String) :ns
-              (:add-def op-data)
+                    files $ :files store
+                  if (contains? files name)
+                    assoc store :warning $ Some $ str "|namespace already exists: " name
+                    assoc store :files $ assoc files name $ schema/empty-file-entry
+                      schema/empty-code-entry | $ [] |ns name
+                      {}
+              (:rm-ns name)
+                assoc store :files $ dissoc (:files store) name
+              (:add-def names)
                 let
-                    names op-data
                     ns-name $ .unwrap $ get names 0
                     name $ .unwrap $ get names 1
-                    path $ decode-map-as ([] ns-name :defs name) (List app.schema/DefinitionPathPart)
-                    files $ .unwrap-or (get store :files) ({})
+                    path $ assert-type ([] ns-name :defs name) (List schema/DefinitionPathPart)
+                    ns-path $ assert-type ([] ns-name :ns) (List schema/DefinitionPathPart)
+                    files $ :files store
                   if
-                    .some? $ schema/definition-at files $ decode-map-as ([] ns-name :ns) (List app.schema/DefinitionPathPart)
+                    .some? $ schema/definition-at files ns-path
                     if
                       .some? $ schema/definition-at files path
                       , store $ assoc store :files $ schema/assoc-definition files path
-                        schema/CodeEntry :doc | :code $ :: 'quote $ [] |defn name ([])
+                        schema/empty-code-entry | $ [] |defn name $ []
                     , store
-              (:rm-def op-data)
+              (:rm-def names)
                 let
-                    names op-data
-                    path $ decode-map-as
+                    path $ assert-type
                       []
                         .unwrap $ get names 0
                         , :defs $ .unwrap $ get names 1
-                      List app.schema/DefinitionPathPart
-                  assoc store :files $ schema/dissoc-definition
-                    .unwrap-or (get store :files) ({})
-                    , path
-              (:mv-ns op-data)
+                      List schema/DefinitionPathPart
+                  assoc store :files $ schema/dissoc-definition (:files store) path
+              (:mv-ns names)
                 let
-                    names $ decode-map-as op-data $ List String
                     from $ .unwrap $ get names 0
                     to $ .unwrap $ get names 1
-                    files $ .unwrap-or (get store :files) ({})
-                  if (= from to) store $ match
-                    schema/definition-at files $ [] from :ns
+                    files $ :files store
+                  if (= from to) store $ match (get files from)
                     (:none)
-                      assoc store :warning $ str "|unknown ns: " from
-                    (:some entry)
-                      if
-                        .some? $ get files to
-                        assoc store :warning $ str "|namespace already exists: " to
+                      assoc store :warning $ Some $ str "|unknown ns: " from
+                    (:some file)
+                      if (contains? files to)
+                        assoc store :warning $ Some $ str "|namespace already exists: " to
                         let
-                            file $ .unwrap $ get files from
-                            renamed $ schema/rename-entry entry to
-                          if (struct? file)
-                            assoc store :files $ assoc (dissoc files from) to $ &struct:assoc file :ns renamed
-                            raise "|Expected a Snapshot file Struct"
-              (:mv-def op-data)
+                            renamed $ schema/rename-entry (:ns file) to
+                          assoc store :files $ assoc (dissoc files from) to $ assoc file :ns renamed
+              (:mv-def names)
                 let
-                    names $ decode-map-as op-data $ List String
                     from $ split
                       .unwrap $ get names 0
                       , |/
                     to $ split
                       .unwrap $ get names 1
                       , |/
-                    from-path $ decode-map-as
+                    from-path $ assert-type
                       []
                         .unwrap $ get from 0
                         , :defs $ .unwrap $ get from 1
-                      List app.schema/DefinitionPathPart
-                    to-path $ decode-map-as
+                      List schema/DefinitionPathPart
+                    to-path $ assert-type
                       []
                         .unwrap $ get to 0
                         , :defs $ .unwrap $ get to 1
-                      List app.schema/DefinitionPathPart
-                    files $ .unwrap-or (get store :files) ({})
+                      List schema/DefinitionPathPart
+                    to-ns-path $ assert-type
+                      []
+                        .unwrap $ get to 0
+                        , :ns
+                      List schema/DefinitionPathPart
+                    files $ :files store
                   if (= from-path to-path) store $ match (schema/definition-at files from-path)
-                    (:none) (assoc store :warning "|unknown source definition")
+                    (:none)
+                      assoc store :warning $ Some "|unknown source definition"
                     (:some entry)
                       if-not
-                        .some? $ schema/definition-at files $ []
-                          .unwrap $ get to 0
-                          , :ns
-                        assoc store :warning "|unknown target namespace"
+                        .some? $ schema/definition-at files to-ns-path
+                        assoc store :warning $ Some "|unknown target namespace"
                         if
                           .some? $ schema/definition-at files to-path
-                          assoc store :warning "|target definition already exists"
+                          assoc store :warning $ Some "|target definition already exists"
                           let
                               renamed $ schema/rename-entry entry $ .unwrap (get to 1)
                               removed $ schema/dissoc-definition files from-path
                             -> store
                               assoc :files $ schema/assoc-definition removed to-path renamed
-                              assoc :warning nil
-              (:picker-mode op-data)
-                assoc-in store ([] :editor :picker-mode?) (decode-map-as op-data 'Bool)
-              (:focus-or-pick op-data)
+                              assoc :warning None
+              (:picker-mode flag)
+                assoc store :editor $ assoc (:editor store) :picker-mode? flag
+              (:focus-or-pick picked)
                 let
-                    picked $ decode-map-as op-data $ List Number
-                    editor $ decode-map-as
-                      .unwrap-or (get store :editor) ({})
-                      Map Tag Dynamic
-                    picker? $ decode-map-as
-                      .unwrap-or (get editor :picker-mode?) false
-                      , 'Bool
-                  if picker?
+                    editor $ :editor store
+                  if (:picker-mode? editor)
                     let
-                        pointer $ decode-map-as
-                          .unwrap-or (get editor :pointer) 0
-                          , 'Number
-                        path $ decode-map-as
-                          .unwrap-or
-                            app.schema/path-value editor $ [] :stack pointer
-                            []
-                          List app.schema/DefinitionPathPart
-                        files $ .unwrap-or (get store :files) ({})
+                        path $ schema/current-def-path editor
+                        files $ :files store
                       match
                         if (empty? path) None $ schema/definition-at files path
-                        (:none) (assoc store :warning "|target definition not found")
+                        (:none)
+                          assoc store :warning $ Some "|target definition not found"
                         (:some entry)
                           match
-                            schema/code-at-focus (schema/entry-tree entry) picked
-                            (:none) (assoc store :warning "|target node not found")
+                            schema/code-at-focus (:code entry) picked
+                            (:none)
+                              assoc store :warning $ Some "|target node not found"
                             (:some item)
                               let
-                                  focus $ decode-map-as
-                                    .unwrap-or (get editor :focus) ([])
-                                    List Number
-                                  changed $ replace-node store focus item
-                                assoc-in changed ([] :editor :picker-mode?) false
-                    assoc-in store ([] :editor :focus) picked
-              (:deps-tree op-data) (assoc store :deps-tree op-data)
-              (:hydrate-storage op-data)
-                decode-map-as op-data $ Map Tag Dynamic
-              _ $ do (eprintln "|unknown op" op) store
+                                  changed $ replace-node store (:focus editor) item
+                                assoc changed :editor $ assoc (:editor changed) :picker-mode? false
+                    assoc store :editor $ assoc editor :focus picked
+              (:deps-tree tree)
+                assoc store :deps-tree $ Some tree
+              (:effect-goto-def _token) store
           :examples $ []
-          :schema $ quote $ Fn (Map Tag Dynamic) AnyEnum
-            -> $ Map Tag Dynamic
-            :features :io
-            :open :decode
+          :schema $ quote $ Fn schema/Store schema/Op (-> schema/Store)
           :tests $ [] $ %{} 'TestEntry (:name |mutations-preserve-metadata-and-history)
             :code $ quote $ let
-                raw $ decode-map-as
-                  parse-cirru-edn "|{} $ :files $ {}\n  |app.demo $ %{} :FileEntry (:extra |kept-file)\n    :ns $ %{} :CodeEntry (:doc |namespace)\n      :code $ quote $ ns app.demo\n    :defs $ {}\n      |main $ %{} :CodeEntry (:doc |kept-doc) (:schema 'String) (:tests $ [] |kept-test)\n        :code $ quote $ defn main () (println |old)"
-                  Map Tag Dynamic
-                loaded $ app.fetch/transform-cirru-quoted raw
-                initial $ assoc schema/store :files $ .unwrap (get loaded :files)
-                run $ fn (state operation)
-                  hint-fn $ Fn (Map Tag Dynamic) AnyEnum $ -> (Map Tag Dynamic)
-                  updater state operation
-                created $ run initial $ :: :add-ns |app.other
-                added $ run created $ :: :add-def ([] |app.other |temporary)
-                moved $ run added $ :: :mv-def ([] |app.demo/main |app.other/moved)
-                renamed $ run moved $ :: :mv-ns ([] |app.other |app.renamed)
-                files $ .unwrap $ get renamed :files
-                entry $ .unwrap $ schema/definition-at files ([] |app.renamed :defs |moved)
-                fields $ schema/entry-fields entry
-                removed $ run renamed $ :: :rm-def ([] |app.renamed |temporary)
-                duplicate $ run removed $ :: :add-ns |app.renamed
-                deleted $ run removed $ :: :rm-ns |app.renamed
-                a $ [] |app.demo :defs |a
-                b $ [] |app.demo :defs |b
-                c $ [] |app.demo :defs |c
-                nav-a $ run initial $ :: :def-path a
-                nav-b $ run nav-a $ :: :def-path b
-                nav-c $ run nav-b $ :: :def-path c
-                pointer $ run nav-c $ :: :stack-pointer 0
-                future-closed $ run pointer $ :: :pointer-shrink 2
-                current-closed $ run future-closed $ :: :pointer-shrink 0
-                state-updated $ run current-closed $ :: :states ([] :editor 0 :drag)
-                  {} $ :active? true
-                selected $ run initial $ :: :def-path ([] |app.demo :defs |main)
-                focused $ run selected $ :: :focus ([] 3 1)
-                picking $ run focused $ :: :picker-mode true
-                picked $ run picking $ :: :focus-or-pick ([] 3)
-                picked-entry $ .unwrap $ schema/definition-at
-                  .unwrap $ get picked :files
-                  [] |app.demo :defs |main
-              assert= None $ schema/definition-at files $ [] |app.demo :defs |main
-              assert= (Some |moved)
-                get (schema/entry-tree entry) 1
-              assert= (Some |kept-doc) (get fields :doc)
-              assert= (Some 'String) (get fields :schema)
+                loaded $ app.fetch/transform-cirru-quoted "|{} $ :files $ {}\n  |app.demo $ %{} :FileEntry (:extra |kept-file)\n    :ns $ %{} :CodeEntry (:doc |namespace)\n      :code $ quote $ ns app.demo\n    :defs $ {}\n      |main $ %{} :CodeEntry (:doc |kept-doc) (:schema 'String) (:tests $ [] |kept-test)\n        :code $ quote $ defn main () (println |old)"
+                initial $ assoc schema/store :files $ :files loaded
+                created $ updater initial $ schema/Op :add-ns |app.other
+                added $ updater created $ schema/Op :add-def ([] |app.other |temporary)
+                moved $ updater added $ schema/Op :mv-def ([] |app.demo/main |app.other/moved)
+                renamed $ updater moved $ schema/Op :mv-ns ([] |app.other |app.renamed)
+                files $ :files renamed
+                entry $ .unwrap $ schema/definition-at files
+                  assert-type ([] |app.renamed :defs |moved) (List schema/DefinitionPathPart)
+                removed $ updater renamed $ schema/Op :rm-def ([] |app.renamed |temporary)
+                duplicate $ updater removed $ schema/Op :add-ns |app.renamed
+                deleted $ updater removed $ schema/Op :rm-ns |app.renamed
+                a $ assert-type ([] |app.demo :defs |a) (List schema/DefinitionPathPart)
+                b $ assert-type ([] |app.demo :defs |b) (List schema/DefinitionPathPart)
+                c $ assert-type ([] |app.demo :defs |c) (List schema/DefinitionPathPart)
+                nav-a $ updater initial $ schema/Op :def-path a
+                nav-b $ updater nav-a $ schema/Op :def-path b
+                nav-c $ updater nav-b $ schema/Op :def-path c
+                pointer $ updater nav-c $ schema/Op :stack-pointer 0
+                future-closed $ updater pointer $ schema/Op :pointer-shrink 2
+                current-closed $ updater future-closed $ schema/Op :pointer-shrink 0
+                state-updated $ updater current-closed $ schema/Op :states
+                  assert-type ([] :editor 0 :drag) (List respo.schema/CoordKey)
+                  assert-type
+                    {} $ :active? true
+                    , respo.schema/StateValue
+                selected $ updater initial $ schema/Op :def-path
+                  assert-type ([] |app.demo :defs |main) (List schema/DefinitionPathPart)
+                focused $ updater selected $ schema/Op :focus ([] 3 1)
+                picking $ updater focused $ schema/Op :picker-mode true
+                picked $ updater picking $ schema/Op :focus-or-pick ([] 3)
+                picked-entry $ .unwrap $ schema/definition-at (:files picked)
+                  assert-type ([] |app.demo :defs |main) (List schema/DefinitionPathPart)
+              assert= None $ schema/definition-at files $ assert-type ([] |app.demo :defs |main) (List schema/DefinitionPathPart)
               assert=
-                Some $ [] |kept-test
-                get fields :tests
-              assert= (Some |app.renamed)
+                Some $ assert-type |moved CirruNode
+                get (:code entry) 1
+              assert= |kept-doc $ :doc entry
+              assert=
+                Some $ assert-type |'String CirruNode
+                get (:extra entry) |:schema
+              assert=
+                Some $ assert-type ([] |[] ||kept-test) CirruNode
+                get (:extra entry) |:tests
+              assert=
+                Some $ assert-type |app.renamed CirruNode
                 get
-                  schema/entry-tree $ .unwrap $ schema/definition-at files ([] |app.renamed :ns)
+                  :code $ .unwrap $ schema/definition-at files
+                    assert-type ([] |app.renamed :ns) (List schema/DefinitionPathPart)
                   , 1
-              assert= None $ schema/definition-at
-                .unwrap $ get removed :files
-                [] |app.renamed :defs |temporary
-              assert= (get removed :files) (get duplicate :files)
-              assert= None $ schema/definition-at
-                .unwrap $ get deleted :files
-                [] |app.renamed :ns
-              assert= (Some |kept-file)
+              assert= None $ schema/definition-at (:files removed)
+                assert-type ([] |app.renamed :defs |temporary) (List schema/DefinitionPathPart)
+              assert= (:files removed) (:files duplicate)
+              assert= None $ schema/definition-at (:files deleted)
+                assert-type ([] |app.renamed :ns) (List schema/DefinitionPathPart)
+              assert=
+                Some $ assert-type ||kept-file CirruNode
                 get
-                  schema/entry-fields $ .unwrap $ get
-                    .unwrap $ get deleted :files
-                    , |app.demo
-                  , :extra
-              assert= (Some 0)
-                app.schema/path-value future-closed $ [] :editor :pointer
+                  :extra $ .unwrap $ get (:files deleted) |app.demo
+                  , |:extra
+              assert= 0 $ :pointer $ :editor future-closed
+              assert= ([] a b)
+                :stack $ :editor future-closed
+              assert= 0 $ :pointer $ :editor current-closed
+              assert= ([] b)
+                :stack $ :editor current-closed
+              let
+                  s0 $ :states state-updated
+                  b1 $ match
+                    .unwrap $ get s0 :editor
+                    (Map m) m
+                    _ $ {}
+                  b2 $ match
+                    .unwrap $ get b1 0
+                    (Map m) m
+                    _ $ {}
+                  b3 $ match
+                    .unwrap $ get b2 :drag
+                    (Map m) m
+                    _ $ {}
+                  d $ match
+                    .unwrap $ get b3 :data
+                    (Map m) m
+                    _ $ {}
+                assert=
+                  Some $ assert-type true respo.schema/StateValue
+                  get d :active?
               assert=
-                Some $ [] a b
-                app.schema/path-value future-closed $ [] :editor :stack
-              assert= (Some 0)
-                app.schema/path-value current-closed $ [] :editor :pointer
-              assert=
-                Some $ [] b
-                app.schema/path-value current-closed $ [] :editor :stack
-              assert= (Some true)
-                app.schema/path-value state-updated $ [] :states :editor 0 :drag :data :active?
-              assert= (Some |println)
-                app.schema/path-value (schema/entry-tree picked-entry) ([] 3 1 0)
-              assert= (Some false)
-                app.schema/path-value picked $ [] :editor :picker-mode?
+                Some $ assert-type |println CirruNode
+                schema/code-at-focus (:code picked-entry) ([] 3 1 0)
+              assert= false $ :picker-mode? $ :editor picked
       :ns $ %{} 'NsEntry (:doc |)
         :code $ quote $ ns app.updater
-          :require
-            phlox.cursor :refer $ update-states
-            cirru-editor.core :refer $ cirru-edit
+          :require (phlox.cursor :as phlox-cursor) (phlox.util :as phlox-util) (phlox.schema :as phlox-schema) (respo.schema :as respo-schema)
+            cirru-editor.core :refer $ edit-typed
+            cirru-editor.schema :as cirru-schema
             app.schema :as schema
