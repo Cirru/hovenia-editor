@@ -116,7 +116,7 @@ test("search clicks preserve mixed paths and query input resets selection", asyn
   }
   const inputEl = findInput(tree);
   assert.ok(inputEl, "expected input element in comp-menu");
-  inputEl.event.get(tag("input"))({ value: "alpha" }, (op) => ops.push(normalizeOp(op)));
+  inputEl.event.get(tag("input"))(new Map([[tag("value"), "alpha"]]), (op) => ops.push(normalizeOp(op)));
   assert.deepEqual(ops.at(-1), ["states", ["menu"], { query: "alpha", "select-idx": 0 }]);
 });
 
