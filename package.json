@@ -17,7 +17,7 @@
   "license": "MIT",
   "devDependencies": {
     "nanoid": "^5.1.16",
-    "vite": "8.2.4"
+    "vite": "8.2.6"
   },
   "dependencies": {
     "@calcit/procs": "0.62.0",
