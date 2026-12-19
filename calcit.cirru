@@ -24,14 +24,14 @@
           :code $ quote $ defn analyze-deps (files)
             let
                 imports $ filter-map-kv files $ fn (ns file)
-                  hint-fn $ Fn String schema/FileEntry $ ->
+                  fn-type $ Fn String schema/FileEntry $ ->
                     MapEntryDecision String $ Map Tag $ Map String String
                   MapEntryDecision :keep ns $ parse-import-dict $ :code (:ns file)
                 initial $ assert-type ({})
                   Map (List String)
                     List $ Tuple String String Tag
               &map:fold-kv files initial $ fn (all ns file)
-                hint-fn $ Fn
+                fn-type $ Fn
                   Map (List String)
                     List $ Tuple String String Tag
                   , String schema/FileEntry $ ->
@@ -41,7 +41,7 @@
                     defs $ :defs file
                     ns-imports $ .unwrap $ get imports ns
                   &map:fold-kv defs all $ fn (acc def-name entry)
-                    hint-fn $ Fn
+                    fn-type $ Fn
                       Map (List String)
                         List $ Tuple String String Tag
                       , String schema/CodeEntry $ ->
@@ -116,7 +116,7 @@
                     not $ or (= |: c) (= "|\"" c) (= |' c) (= |. c) (= |; c) (= token def-name) (= token |true) (= token |false) (= token |nil) (includes? |0123456789| token)
                 map strip-at
                 , distinct $ mapcat $ fn (token)
-                  hint-fn $ Fn String $ ->
+                  fn-type $ Fn String $ ->
                     List $ Tuple String String Tag
                   cond
                       = token def-name
@@ -263,7 +263,7 @@
                     :npm-namespaces $ {}
                   Map Tag $ Map String String
               foldl rules initial $ fn (dict raw-rule)
-                hint-fn $ Fn
+                fn-type $ Fn
                   Map Tag $ Map String String
                   , ImportNode $ ->
                     Map Tag $ Map String String
@@ -277,12 +277,13 @@
                       , 'String
                     npm? $ starts-with? target "|\""
                   match method
-                    |:as $ assoc-in dict
-                      [] (if npm? :npm-namespaces :namespaces)
-                        decode-map-as
+                    |:as $ let
+                        category $ if npm? :npm-namespaces :namespaces
+                        alias $ decode-map-as
                           .unwrap $ get rule 2
                           , 'String
-                      , target
+                        previous $ .unwrap $ get dict category
+                      assoc dict category $ assoc previous alias target
                     |:refer $ let
                         names $ decode-map-as
                           .unwrap $ get rule 2
@@ -290,13 +291,14 @@
                         category $ if npm? :npm-defs :defs
                         previous $ .unwrap $ get dict category
                       assoc dict category $ foldl names previous $ fn (entries name)
-                        hint-fn $ Fn (Map String String) String $ -> (Map String String)
+                        fn-type $ Fn (Map String String) String $ -> (Map String String)
                         assoc entries name target
-                    |:default $ assoc-in dict
-                      [] :npm-defaults $ decode-map-as
-                        .unwrap $ get rule 2
-                        , 'String
-                      , target
+                    |:default $ let
+                        alias $ decode-map-as
+                          .unwrap $ get rule 2
+                          , 'String
+                        previous $ .unwrap $ get dict :npm-defaults
+                      assoc dict :npm-defaults $ assoc previous alias target
                     _ $ raise $ str "|unknown rule: " method
           :examples $ []
           :schema $ quote $ Fn (List ImportNode)
@@ -324,13 +326,13 @@
           :code $ quote $ defn regularize-rule (rule)
             -> rule
               filter $ fn (item)
-                hint-fn $ Fn ImportNode $ -> Bool
+                fn-type $ Fn ImportNode $ -> Bool
                 match item
                   (String token) (not= token |[])
                   (Tag _) true
                   (List _) true
               map $ fn (item)
-                hint-fn $ Fn ImportNode $ -> ImportNode
+                fn-type $ Fn ImportNode $ -> ImportNode
                 match item
                   (String token) token
                   (Tag token) token
@@ -374,7 +376,7 @@
                     .unwrap-or (get deps-tree entry) ([])
                     assert-type ([]) (List CallTree)
                     fn (acc dependency)
-                      hint-fn $ Fn (List CallTree) (Tuple String String Tag)
+                      fn-type $ Fn (List CallTree) (Tuple String String Tag)
                         -> $ List CallTree
                       let
                           child-entry $ dependency-key dependency
@@ -430,10 +432,10 @@
                 comp-spin-slider (>> states :c)
                   {} (:unit 0.4) (:label |spin) (:fraction 1) (:position spin-pos) (:value spin)
                     :on-change $ fn (value d!)
-                      hint-fn $ Fn phlox.schema/PhloxPropValue phlox.schema/PhloxDispatch (-> Unit) (:features :io :js-ffi :state)
+                      fn-type $ Fn phlox.schema/PhloxPropValue phlox.schema/PhloxDispatch (-> Unit) (:features :io :js-ffi :state)
                       d! cursor $ assoc state :spin value
                     :on-move $ fn (pos d!)
-                      hint-fn $ Fn phlox.schema/PhloxPropValue phlox.schema/PhloxDispatch (-> Unit) (:features :io :js-ffi :state)
+                      fn-type $ Fn phlox.schema/PhloxPropValue phlox.schema/PhloxDispatch (-> Unit) (:features :io :js-ffi :state)
                       d! cursor $ assoc state :spin-pos pos
           :examples $ []
           :schema $ quote $ Fn (Map phlox.schema/PhloxChildKey phlox.schema/PhloxPropValue)
@@ -468,7 +470,7 @@
                                 comp-sector x0 (+ radius thickness 20) a0 delta index
                               , xss $ + a0 delta
                     fn (index sector)
-                      hint-fn $ Fn Number phlox.schema/PhloxElement $ -> (Tuple phlox.schema/PhloxChildKey phlox.schema/PhloxChild)
+                      fn-type $ Fn Number phlox.schema/PhloxElement $ -> (Tuple phlox.schema/PhloxChildKey phlox.schema/PhloxChild)
                       assert-type ([] index sector) (Tuple phlox.schema/PhloxChildKey phlox.schema/PhloxChild)
                 comp-sector-curve radius start-radian radian-size
                   hslx
@@ -585,7 +587,7 @@
                         foldl xs
                           assert-type ([]) (List respo.schema/CoordKey)
                           fn (acc item)
-                            hint-fn $ Fn (List respo.schema/CoordKey) respo.schema/StateValue $ -> (List respo.schema/CoordKey)
+                            fn-type $ Fn (List respo.schema/CoordKey) respo.schema/StateValue $ -> (List respo.schema/CoordKey)
                             match item
                               (Tag t) (append acc t)
                               (String s) (append acc s)
@@ -613,7 +615,7 @@
                   (:none) |
                 def-path $ app.schema/current-def-path $ :editor store
                 set-box-text! $ fn (v d!)
-                  hint-fn $ Fn String
+                  fn-type $ Fn String
                     Fn app.schema/Op $ -> Unit
                     -> Unit
                     :features :io :js-ffi :state
@@ -625,7 +627,7 @@
                     d! $ app.schema/Op :states cursor $ assoc state :content next
                   , &unit
                 submit! $ fn (d!)
-                  hint-fn $ Fn
+                  fn-type $ Fn
                     Fn app.schema/Op $ -> Unit
                     -> Unit
                     :features :io :js-ffi :state
@@ -645,13 +647,13 @@
                       :style $ {} $ :width |100%
                       :value content
                       :on-input $ fn (e d!)
-                        hint-fn $ Fn respo.schema/RespoEvent
+                        fn-type $ Fn respo.schema/RespoEvent
                           Fn app.schema/Op $ -> Unit
                           -> Unit
                         d! $ app.schema/Op :states cursor $ assoc state :content (respo.core/event-value e)
                         , &unit
                       :on-keydown $ fn (e d!)
-                        hint-fn $ Fn respo.schema/RespoEvent
+                        fn-type $ Fn respo.schema/RespoEvent
                           Fn app.schema/Op $ -> Unit
                           -> Unit
                           :features :io :js-ffi :state
@@ -669,7 +671,7 @@
                     {} $ :style ui/row-middle
                     button $ {} (:class-name css/button) (:inner-text |Run)
                       :on-click $ fn (e d!)
-                        hint-fn $ Fn respo.schema/RespoEvent
+                        fn-type $ Fn respo.schema/RespoEvent
                           Fn app.schema/Op $ -> Unit
                           -> Unit
                           :features :io :js-ffi :state
@@ -683,7 +685,7 @@
                             label $ app.schema/path-part-string piece
                           [] idx $ span $ {} (:class-name css-path-tag) (:inner-text label)
                             :on-click $ fn (e d!)
-                              hint-fn $ Fn respo.schema/RespoEvent
+                              fn-type $ Fn respo.schema/RespoEvent
                                 Fn app.schema/Op $ -> Unit
                                 -> Unit
                                 :features :io :js-ffi :state
@@ -709,7 +711,7 @@
                   [] idx $ div
                     {} (:class-name css-tip)
                       :on-click $ fn (e d!)
-                        hint-fn $ Fn respo.schema/RespoEvent
+                        fn-type $ Fn respo.schema/RespoEvent
                           Fn app.schema/Op $ -> Unit
                           -> Unit
                           :features :io :js-ffi :state
@@ -761,7 +763,7 @@
                   js/fetch (str api-host |/compact-inc)
                     js-object (:method |PUT) (:body content)
                   .?!then $ fn (response)
-                    hint-fn $ Fn FetchResponseHost (-> Unit) (:features :io :js-ffi :state)
+                    fn-type $ Fn FetchResponseHost (-> Unit) (:features :io :js-ffi :state)
                     if (response :ok)
                       do
                         d! $ app.schema/Op :files-synced files
@@ -769,7 +771,7 @@
                       raise $ str "|Save failed: HTTP " $ response :status
                     , &unit
                   .?!catch $ fn (error)
-                    hint-fn $ Fn JsObject (-> Unit) (:features :io :js-ffi :state)
+                    fn-type $ Fn JsObject (-> Unit) (:features :io :js-ffi :state)
                     d! $ app.schema/Op :warn $ decode-map-as (js/String error) 'String
                     , &unit
             , &unit
@@ -792,7 +794,7 @@
                         Some $ foldl xs
                           assert-type ([]) (List String)
                           fn (acc item)
-                            hint-fn $ Fn (List String) CirruNode $ -> (List String)
+                            fn-type $ Fn (List String) CirruNode $ -> (List String)
                             match item
                               (String s) (append acc s)
                               (List _) acc
@@ -851,7 +853,7 @@
             :code $ quote $ let
                 ops $ ref $ assert-type ([]) (List app.schema/Op)
                 capture $ fn (op)
-                  hint-fn $ Fn app.schema/Op (-> Unit) (:features :state)
+                  fn-type $ Fn app.schema/Op (-> Unit) (:features :state)
                   swap! ops conj op
                   , &unit
                 beta-path $ assert-type ([] |app.demo :defs |beta) (List app.schema/DefinitionPathPart)
@@ -925,7 +927,7 @@
                         , pkg
                   dependants $ -> deps-tree
                     &map:filter-kv $ fn (k v)
-                      hint-fn $ Fn (List String)
+                      fn-type $ Fn (List String)
                         List $ Tuple String String Tag
                         -> Bool
                       any? v $ fn (piece)
@@ -957,7 +959,7 @@
                   create-list :container
                     {} $ :position $ [] -200 -40
                     -> dependants &set:to-list $ map-indexed $ fn (idx item)
-                      hint-fn $ Fn Number (List String)
+                      fn-type $ Fn Number (List String)
                         -> $ Tuple phlox.schema/PhloxChildKey phlox.schema/PhloxChild
                         :features :js-ffi :state
                       assert-type
@@ -972,7 +974,7 @@
                           :align-right? true
                           :on $ {} $ :pointertap
                             fn (e d!)
-                              hint-fn $ Fn phlox.schema/PhloxPropValue phlox.schema/PhloxDispatch (-> Unit) (:features :io :js-ffi :state)
+                              fn-type $ Fn phlox.schema/PhloxPropValue phlox.schema/PhloxDispatch (-> Unit) (:features :io :js-ffi :state)
                               match e
                                 (phlox.schema/PhloxHostObject raw-ev)
                                   if
@@ -997,7 +999,7 @@
                   create-list :container
                     {} $ :position $ [] 320 -40
                     -> internal-deps $ map-indexed $ fn (idx item)
-                      hint-fn $ Fn Number (Tuple String String Tag)
+                      fn-type $ Fn Number (Tuple String String Tag)
                         -> $ Tuple phlox.schema/PhloxChildKey phlox.schema/PhloxChild
                         :features :js-ffi :state
                       let
@@ -1014,7 +1016,7 @@
                             :align-right? false
                             :on $ {} $ :pointertap
                               fn (e d!)
-                                hint-fn $ Fn phlox.schema/PhloxPropValue phlox.schema/PhloxDispatch (-> Unit) (:features :io :js-ffi :state)
+                                fn-type $ Fn phlox.schema/PhloxPropValue phlox.schema/PhloxDispatch (-> Unit) (:features :io :js-ffi :state)
                                 match e
                                   (phlox.schema/PhloxHostObject raw-ev)
                                     if
@@ -1199,7 +1201,7 @@
                             :to-p to
                 create-list :container ({})
                   map-indexed metrics $ fn (idx info)
-                    hint-fn $ Fn Number DefMetrics
+                    fn-type $ Fn Number DefMetrics
                       -> $ Tuple phlox.schema/PhloxChildKey phlox.schema/PhloxChild
                       :features :js-ffi :state
                     let
@@ -1217,7 +1219,7 @@
                           create-list :container ({})
                             map-indexed (info :scoped-defs)
                               fn (sub-idx entry)
-                                hint-fn $ Fn Number (Tuple String String Tag)
+                                fn-type $ Fn Number (Tuple String String Tag)
                                   -> $ Tuple phlox.schema/PhloxChildKey phlox.schema/PhloxChild
                                   :features :js-ffi :state
                                 let
@@ -1234,7 +1236,7 @@
                                         :fill $ hslx 0 0 20
                                         :on $ {} $ :pointertap
                                           fn (event d!)
-                                            hint-fn $ Fn phlox.schema/PhloxPropValue phlox.schema/PhloxDispatch (-> Unit) (:features :io :js-ffi :state)
+                                            fn-type $ Fn phlox.schema/PhloxPropValue phlox.schema/PhloxDispatch (-> Unit) (:features :io :js-ffi :state)
                                             match event
                                               (phlox.schema/PhloxHostObject raw-ev)
                                                 when
@@ -1373,7 +1375,7 @@
               container
                 {} $ :on-keyboard $ {}
                   :down $ fn (raw-e d!)
-                    hint-fn $ Fn phlox.schema/PhloxPropValue phlox.schema/PhloxDispatch (-> Unit) (:features :io :js-ffi :state)
+                    fn-type $ Fn phlox.schema/PhloxPropValue phlox.schema/PhloxDispatch (-> Unit) (:features :io :js-ffi :state)
                     match raw-e
                       (Map e)
                         let
@@ -1652,7 +1654,7 @@
             :code $ quote $ let
                 events $ ref $ assert-type ([]) (List schema/Op)
                 capture $ fn (operation)
-                  hint-fn $ Fn schema/Op (-> Unit) (:features :state)
+                  fn-type $ Fn schema/Op (-> Unit) (:features :state)
                   swap! events conj operation
                   , &unit
                 focus $ [] 1
@@ -1713,7 +1715,7 @@
                   :initial $ app.persistence/format-cirru-doc code
                   :style $ {} $ :font-family code-font
                 fn (content)
-                  hint-fn $ Fn String (-> Unit) (:features :io :js-ffi :state)
+                  fn-type $ Fn String (-> Unit) (:features :io :js-ffi :state)
                   match (try-parse-cirru-list content)
                     (:ok parsed)
                       match (first parsed)
@@ -1734,7 +1736,7 @@
         'op->phlox-dispatch $ %{} 'CodeEntry (:doc |)
           :code $ quote $ defn op->phlox-dispatch (d!)
             fn (op)
-              hint-fn $ Fn schema/Op (-> Unit) (:features :io :js-ffi :state)
+              fn-type $ Fn schema/Op (-> Unit) (:features :io :js-ffi :state)
               match op
                 (:focus-or-pick coord)
                   d! :focus-or-pick $ nums->phlox coord
@@ -1770,7 +1772,7 @@
         'phlox-expr-tap $ %{} 'CodeEntry (:doc |)
           :code $ quote $ defn phlox-expr-tap (code coord)
             fn (e d!)
-              hint-fn $ Fn phlox.schema/PhloxPropValue phlox.schema/PhloxDispatch (-> Unit) (:features :io :js-ffi :state)
+              fn-type $ Fn phlox.schema/PhloxPropValue phlox.schema/PhloxDispatch (-> Unit) (:features :io :js-ffi :state)
               match e
                 (phlox.schema/PhloxHostObject raw-ev)
                   on-expr-click raw-ev code coord $ op->phlox-dispatch d!
@@ -1838,7 +1840,7 @@
         'prompt-with-dispatch! $ %{} 'CodeEntry (:doc |)
           :code $ quote $ defn prompt-with-dispatch! (position options on-submit)
             prompt-at! position options $ fn (content)
-              hint-fn $ Fn String $ -> Unit
+              fn-type $ Fn String $ -> Unit
               .?!then (js/Promise.resolve content) on-submit
               , &unit
           :examples $ []
@@ -1895,7 +1897,7 @@
                 prev-width 0
                 winding-x None
                 prev-leaf? false
-              hint-fn $ Fn
+              fn-type $ Fn
                 List $ Tuple phlox.schema/PhloxChildKey phlox.schema/PhloxChild
                 List CirruNode
                 , Number Number Number Number (Option Number) Bool (-> LayoutInfo) (:features :js-ffi)
@@ -2000,7 +2002,7 @@
                 idx 0
                 winding-okay? parent-winding-okay?
                 winding-x None
-              hint-fn $ Fn
+              fn-type $ Fn
                 List $ Tuple phlox.schema/PhloxChildKey phlox.schema/PhloxChild
                 List CirruNode
                 , Number Number Number Number Number Bool (Option Number) (-> LayoutInfo) (:features :js-ffi)
@@ -2211,7 +2213,7 @@
                       :color $ hslx 60 80 100
                     :on $ {} $ :pointertap
                       fn (e d!)
-                        hint-fn $ Fn phlox.schema/PhloxPropValue phlox.schema/PhloxDispatch (-> Unit) (:features :io :js-ffi :state)
+                        fn-type $ Fn phlox.schema/PhloxPropValue phlox.schema/PhloxDispatch (-> Unit) (:features :io :js-ffi :state)
                         match e
                           (phlox.schema/PhloxHostObject raw-ev)
                             if
@@ -2222,7 +2224,7 @@
                                 {} (:initial s)
                                   :style $ {} $ :font-family code-font
                                 fn (content)
-                                  hint-fn $ Fn String (-> Unit) (:features :io :js-ffi :state)
+                                  fn-type $ Fn String (-> Unit) (:features :io :js-ffi :state)
                                   (op->phlox-dispatch d!) (app.schema/replace-node-op coord content)
                               (op->phlox-dispatch d!) (app.schema/Op :focus-or-pick coord)
                           _ &unit
@@ -2315,7 +2317,7 @@
             [] (effect-listen-keyboard)
               span $ {} $ :on-keydown
                 fn (e d!)
-                  hint-fn $ Fn respo.schema/RespoEvent
+                  fn-type $ Fn respo.schema/RespoEvent
                     Fn app.schema/Op $ -> Unit
                     -> Unit
                   on-event e d!
@@ -2334,7 +2336,7 @@
                 stored $ calcit.js/aget el |_dirtyEventListener
                 handler $ if (js-present? stored) (browser/event-listener-host stored)
                   fn (event)
-                    hint-fn $ Fn browser/EventHost (-> Unit) (:features :js-ffi)
+                    fn-type $ Fn browser/EventHost (-> Unit) (:features :js-ffi)
                     let
                         keyboard $ browser/keyboard-event-host event
                         key $ keyboard :key
@@ -2383,7 +2385,7 @@
                           {} $ :background-color $ hsl 0 0 100
                           {}
                         :on-click $ fn (e d!)
-                          hint-fn $ Fn respo.schema/RespoEvent
+                          fn-type $ Fn respo.schema/RespoEvent
                             Fn schema/Op (-> Unit) (:features :io :state)
                             -> Unit
                             :features :io :state
@@ -2404,7 +2406,7 @@
                               {}
                                 :style $ {} $ :cursor :pointer
                                 :on-click $ fn (e d!)
-                                  hint-fn $ Fn respo.schema/RespoEvent
+                                  fn-type $ Fn respo.schema/RespoEvent
                                     Fn schema/Op (-> Unit) (:features :io :state)
                                     -> Unit
                                     :features :io :state
@@ -2417,7 +2419,7 @@
                                   {} (:class-name css-hover-entry)
                                     :style $ {} (:font-family ui/font-code) (:cursor :pointer) (:line-height 2) (:padding "|0 8px")
                                     :on-click $ fn (e d!)
-                                      hint-fn $ Fn respo.schema/RespoEvent
+                                      fn-type $ Fn respo.schema/RespoEvent
                                         Fn schema/Op (-> Unit) (:features :io :state)
                                         -> Unit
                                         :features :io :state
@@ -2459,7 +2461,7 @@
                     {} $ :class-name css/row-parted
                     input $ {} (:id |query-box) (:class-name css-query-box) (:value query) (:autofocus true)
                       :on-input $ fn (e d!)
-                        hint-fn $ Fn respo.schema/RespoEvent
+                        fn-type $ Fn respo.schema/RespoEvent
                           Fn schema/Op (-> Unit) (:features :io :state)
                           -> Unit
                           :features :io :state
@@ -2467,7 +2469,7 @@
                           assoc :query $ respo.core/event-value e
                           assoc :select-idx 0
                       :on-keydown $ fn (e d!)
-                        hint-fn $ Fn respo.schema/RespoEvent
+                        fn-type $ Fn respo.schema/RespoEvent
                           Fn schema/Op (-> Unit) (:features :io :state)
                           -> Unit
                           :features :io :state
@@ -2494,7 +2496,7 @@
                       :style $ merge ui/link $ {} (:font-size 24) (:font-weight 100) (:text-decoration :none)
                         :color $ hsl 0 100 30
                       :on-click $ fn (e d!)
-                        hint-fn $ Fn respo.schema/RespoEvent
+                        fn-type $ Fn respo.schema/RespoEvent
                           Fn schema/Op (-> Unit) (:features :io :state)
                           -> Unit
                           :features :io :state
@@ -2522,19 +2524,22 @@
                       (Bool b) b
                       _ false
                   (:none) false
-                command-plugin $ use-modal (>> states :command-modal)
+                command-plugin $ use-modal-with (>> states :command-modal)
                   {}
                     :style $ {} $ :max-width |80vw
                     :container-style $ {}
                     :backdrop-style $ {}
                     :render $ fn (on-close)
-                      hint-fn $ Fn
+                      fn-type $ Fn
                         Fn
                           Fn schema/Op $ -> Unit
                           -> Unit
                         -> respo.schema/Component
                         :features :io :js-ffi :state
                       comp-command (>> states :command) store on-close
+                  fn (next-cursor next-state)
+                    fn-type $ Fn (List respo.schema/CoordKey) (Map respo.schema/CoordKey respo-alerts.schema/StateValue) (-> schema/Op)
+                    app.schema/Op :states next-cursor $ assert-type next-state respo.schema/StateValue
                 editor $ :editor store
                 router $ :router store
                 warning $ .unwrap-or (:warning store) |
@@ -2546,7 +2551,7 @@
                       :color $ hsl 200 80 70
                     :inner-text |Hovernia
                     :on-click $ fn (e d!)
-                      hint-fn $ Fn respo.schema/RespoEvent
+                      fn-type $ Fn respo.schema/RespoEvent
                         Fn schema/Op $ -> Unit
                         -> Unit
                         :features :io :js-ffi :state
@@ -2560,7 +2565,7 @@
                       Some $ a $ {} (:inner-text |Save)
                         :class-name $ str-spaced css/link css/font-fancy
                         :on-click $ fn (e d!)
-                          hint-fn $ Fn respo.schema/RespoEvent
+                          fn-type $ Fn respo.schema/RespoEvent
                             Fn schema/Op $ -> Unit
                             -> Unit
                             :features :io :js-ffi :state
@@ -2570,7 +2575,7 @@
                     a $ {} (:inner-text |Command)
                       :class-name $ str-spaced css/link css/font-fancy
                       :on-click $ fn (e d!)
-                        hint-fn $ Fn respo.schema/RespoEvent
+                        fn-type $ Fn respo.schema/RespoEvent
                           Fn schema/Op $ -> Unit
                           -> Unit
                           :features :io :state
@@ -2581,7 +2586,7 @@
                       menu $ >> states :menu
                     respo.memo/memo-comp-by :header comp-menu menu (:files store)
                       fn (d!)
-                        hint-fn $ Fn
+                        fn-type $ Fn
                           Fn schema/Op (-> Unit) (:features :io :state)
                           -> Unit
                           :features :io :state
@@ -2594,7 +2599,7 @@
                     div
                       {} (:style style-error)
                         :on-click $ fn (e d!)
-                          hint-fn $ Fn respo.schema/RespoEvent
+                          fn-type $ Fn respo.schema/RespoEvent
                             Fn schema/Op $ -> Unit
                             -> Unit
                           d! $ app.schema/Op :ok
@@ -2602,7 +2607,7 @@
                     space-x 16
                     a $ {} (:class-name css/link) (:inner-text "|Try 6011")
                       :on-click $ fn (e d!)
-                        hint-fn $ Fn respo.schema/RespoEvent
+                        fn-type $ Fn respo.schema/RespoEvent
                           Fn schema/Op $ -> Unit
                           -> Unit
                           :features :io :js-ffi :state
@@ -2619,7 +2624,7 @@
                   Some $ comp-picker-mode
                   , None
                 comp-key-event $ fn (e d!)
-                  hint-fn $ Fn respo.schema/RespoEvent
+                  fn-type $ Fn respo.schema/RespoEvent
                     Fn schema/Op $ -> Unit
                     -> Unit
                     :features :io :js-ffi :state
@@ -2646,14 +2651,14 @@
                   :border $ str "|2px solid " $ hsl 180 30 60
                   :background-color $ hsl 120 80 80
                 :on-click $ fn (e d!)
-                  hint-fn $ Fn respo.schema/RespoEvent
+                  fn-type $ Fn respo.schema/RespoEvent
                     Fn schema/Op (-> Unit) (:features :io :state)
                     -> Unit
                     :features :io :state
                   d! $ app.schema/Op :picker-mode false
               <> "|Picker Mode"
               comp-key-event $ fn (e d!)
-                hint-fn $ Fn respo.schema/RespoEvent
+                fn-type $ Fn respo.schema/RespoEvent
                   Fn schema/Op $ -> Unit
                   -> Unit
                 let
@@ -2680,7 +2685,7 @@
                           {} (:line-height 2) (:font-family ui/font-code) (:cursor :pointer) (:padding "|0 8px")
                           , style-selected
                         :on-click $ fn (e d!)
-                          hint-fn $ Fn respo.schema/RespoEvent
+                          fn-type $ Fn respo.schema/RespoEvent
                             Fn schema/Op (-> Unit) (:features :io :state)
                             -> Unit
                             :features :io :state
@@ -2761,7 +2766,7 @@
                     foldl xs
                       assert-type ([]) (List respo.schema/CoordKey)
                       fn (acc item)
-                        hint-fn $ Fn (List respo.schema/CoordKey) respo.schema/StateValue $ -> (List respo.schema/CoordKey)
+                        fn-type $ Fn (List respo.schema/CoordKey) respo.schema/StateValue $ -> (List respo.schema/CoordKey)
                         match item
                           (Tag t) (append acc t)
                           (String s) (append acc s)
@@ -2789,7 +2794,7 @@
                 queries $ split query "| "
                 entries $ mapcat (&map:to-list files)
                   fn (pair)
-                    hint-fn $ Fn (Tuple String schema/FileEntry)
+                    fn-type $ Fn (Tuple String schema/FileEntry)
                       -> $ List $ List schema/DefinitionPathPart
                     let[] (ns file) pair $ let
                         defs $ :defs file
@@ -2798,7 +2803,7 @@
                         map
                           sort $ &set:to-list $ keys defs
                           fn (name)
-                            hint-fn $ Fn String $ -> (List schema/DefinitionPathPart)
+                            fn-type $ Fn String $ -> (List schema/DefinitionPathPart)
                             assert-type ([] ns :defs name) (List schema/DefinitionPathPart)
               concat
                 filter entries $ fn (path)
@@ -2853,7 +2858,7 @@
             respo.comp.space :refer $ space-x space-y
             app.config :refer $ dev? api-host
             app.widget :as widget
-            respo-alerts.core :refer $ use-prompt use-modal
+            respo-alerts.core :refer $ use-prompt use-modal-with
             app.comp.key-event :refer $ comp-key-event
             app.fetch :refer $ load-files!
             app.comp.stack :refer $ comp-stack
@@ -2890,7 +2895,7 @@
                     [] idx $ div
                       {} (:class-name css-hover-entry)
                         :on-click $ fn (e d!)
-                          hint-fn $ Fn respo.schema/RespoEvent
+                          fn-type $ Fn respo.schema/RespoEvent
                             Fn app.schema/Op (-> Unit) (:features :io :state)
                             -> Unit
                             :features :io :state
@@ -2910,7 +2915,7 @@
                         _ $ <> (str "|Err: " frame)
                           {} $ :color :red
               comp-key-event $ fn (e d!)
-                hint-fn $ Fn respo.schema/RespoEvent
+                fn-type $ Fn respo.schema/RespoEvent
                   Fn app.schema/Op $ -> Unit
                   -> Unit
                 let
@@ -3076,7 +3081,7 @@
                     foldl xs
                       assert-type ([]) (List Number)
                       fn (acc item)
-                        hint-fn $ Fn (List Number) phlox.schema/PhloxPropValue $ -> (List Number)
+                        fn-type $ Fn (List Number) phlox.schema/PhloxPropValue $ -> (List Number)
                         match item
                           (Number n) (append acc n)
                           _ acc
@@ -3086,7 +3091,7 @@
                   {} (:hide-text? true) (:position position) (:radius 8)
                     :fill $ hslx 60 90 44
                     :on-change $ fn (next-position d!)
-                      hint-fn $ Fn phlox.schema/PhloxPropValue phlox.schema/PhloxDispatch (-> Unit) (:features :io :js-ffi :state)
+                      fn-type $ Fn phlox.schema/PhloxPropValue phlox.schema/PhloxDispatch (-> Unit) (:features :io :js-ffi :state)
                       d! cursor $ assoc state :p1 next-position
                 text $ {}
                   :text $ slice
@@ -3138,10 +3143,10 @@
               if mocked? |//cors.cirru.org/compact.cirru $ str (if shared-editor? api-host-6011 api-host) |/compact-data
               js/fetch
               .?!then $ fn (res)
-                hint-fn $ Fn FetchTextResponse (-> JsObject) (:features :js-ffi)
+                fn-type $ Fn FetchTextResponse (-> JsObject) (:features :js-ffi)
                 .text res
               .?!then $ fn (text)
-                hint-fn $ Fn String (-> Unit) (:features :io :js-ffi :state)
+                fn-type $ Fn String (-> Unit) (:features :io :js-ffi :state)
                 match (persistence/parse-snapshot-text text)
                   (:ok snap)
                     do
@@ -3152,7 +3157,7 @@
                       d! $ app.schema/Op :warn msg
                 , &unit
               .?!catch $ fn (err)
-                hint-fn $ Fn JsObject (-> Unit) (:features :io :js-ffi :state)
+                fn-type $ Fn JsObject (-> Unit) (:features :io :js-ffi :state)
                 d! $ app.schema/Op :warn $ decode-map-as (js/String err) 'String
                 , &unit
             , &unit
@@ -3194,6 +3199,14 @@
             app.persistence :as persistence
     'app.main $ %{} 'FileEntry
       :defs $ {}
+        '*render-hook! $ %{} 'CodeEntry (:doc |)
+          :code $ quote $ defref *render-hook!
+            fn ()
+              fn-type $ Fn (-> Unit) (:features :io :state)
+              , &unit
+          :examples $ []
+          :schema $ quote $ Ref
+            Fn (-> Unit) (:features :io :state)
         '*store $ %{} 'CodeEntry (:doc |)
           :code $ quote $ defref *store schema/store
           :examples $ []
@@ -3213,7 +3226,11 @@
                       dispatch! $ app.schema/Op :def-path target
                     (:none)
                       dispatch! $ app.schema/Op :warn $ str "|not found: " token
-              _ $ reset! *store $ updater @*store operation
+              _ $ do
+                reset! *store $ updater @*store operation
+                let
+                    hook! @*render-hook!
+                  hook!
             , &unit
           :examples $ []
           :schema $ quote $ Fn schema/Op (-> Unit) (:features :io :state)
@@ -3287,7 +3304,7 @@
                               rdata $ foldl (rest xs)
                                 assert-type ([]) (List String)
                                 fn (acc item)
-                                  hint-fn $ Fn (List String) phlox.schema/PhloxPropValue $ -> (List String)
+                                  fn-type $ Fn (List String) phlox.schema/PhloxPropValue $ -> (List String)
                                   match item
                                     (String s) (append acc s)
                                     _ acc
@@ -3351,7 +3368,9 @@
             ->
               ffi-load-font $ calcit.js/new FontFaceObserver "|Roboto Mono"
               .?!then $ fn (event) (render-app!)
-            add-watch! *store :change $ fn (store prev) (render-app!)
+            reset! *render-hook! $ fn ()
+              fn-type $ Fn (-> Unit) (:features :io :state)
+              render-app!
             when mobile? (render-control!) (start-control-loop! 8 on-control-event)
             load-files! dispatch! false
             ; handle-global-keys
@@ -3381,7 +3400,7 @@
                 foldl xs
                   assert-type ([]) (List schema/DefinitionPathPart)
                   fn (acc item)
-                    hint-fn $ Fn (List schema/DefinitionPathPart) phlox.schema/PhloxPropValue $ -> (List schema/DefinitionPathPart)
+                    fn-type $ Fn (List schema/DefinitionPathPart) phlox.schema/PhloxPropValue $ -> (List schema/DefinitionPathPart)
                     match item
                       (String s) (append acc s)
                       (Tag t) (append acc t)
@@ -3444,7 +3463,7 @@
                 foldl xs
                   assert-type ([]) (List Number)
                   fn (acc item)
-                    hint-fn $ Fn (List Number) phlox.schema/PhloxPropValue $ -> (List Number)
+                    fn-type $ Fn (List Number) phlox.schema/PhloxPropValue $ -> (List Number)
                     match item
                       (Number n) (append acc n)
                       _ acc
@@ -3455,8 +3474,10 @@
         'reload! $ %{} 'CodeEntry (:doc |)
           :code $ quote $ defn reload! ()
             if (js-nullish? build-errors)
-              do (clear-phlox-caches!) (respo/clear-cache!) (remove-watch! *store :change)
-                add-watch! *store :change $ fn (store prev) (render-app!)
+              do (clear-phlox-caches!) (respo/clear-cache!)
+                reset! *render-hook! $ fn ()
+                  fn-type $ Fn (-> Unit) (:features :io :state)
+                  render-app!
                 render-app!
                 when mobile? $ replace-control-loop! 8 on-control-event
                 show-hud! |ok~ |Ok
@@ -3558,9 +3579,9 @@
           :examples $ []
           :schema $ quote $ Fn (-> Number) (:features :js-ffi)
         'rand-point $ %{} 'CodeEntry (:doc |)
-          :code $ quote $ defn rand-point (n & xs)
+          :code $ quote $ defn rand-point (n m)
             let
-                m0 $ .unwrap-or (first xs) n
+                m0 $ .unwrap-or m n
               []
                 -
                   round $ * 0.2 n
@@ -3569,7 +3590,7 @@
                   round $ * 0.2 m0
                   floor $ * (random) m0
           :examples $ []
-          :schema $ quote $ Fn Number (& Number)
+          :schema $ quote $ Fn Number (Option Number)
             -> $ List Number
             :features :js-ffi
         'rough-size $ %{} 'CodeEntry (:doc |)
@@ -3597,7 +3618,7 @@
                     updated $ foldl pairs
                       Result :ok $ assert-type ([] |%{} |'FileEntry) (List CirruNode)
                       fn (acc pair)
-                        hint-fn $ Fn
+                        fn-type $ Fn
                           Result (List CirruNode) String
                           Tuple String CirruNode
                           -> $ Result (List CirruNode) String
@@ -3640,7 +3661,7 @@
                                 updated $ foldl pairs
                                   Result :ok $ assert-type ([] |{}) (List CirruNode)
                                   fn (acc pair)
-                                    hint-fn $ Fn
+                                    fn-type $ Fn
                                       Result (List CirruNode) String
                                       Tuple String CirruNode
                                       -> $ Result (List CirruNode) String
@@ -3672,14 +3693,14 @@
                     key-index $ foldl pairs
                       assert-type ({}) (Map String String)
                       fn (acc pair)
-                        hint-fn $ Fn (Map String String) (Tuple String CirruNode)
+                        fn-type $ Fn (Map String String) (Tuple String CirruNode)
                           -> $ Map String String
                         let[] (raw-k _v) pair $ assoc acc (decode-cirru-str raw-k) raw-k
                     kept-res $ foldl pairs
                       Result :ok $ assert-type ([])
                         List $ Tuple String CirruNode
                       fn (acc pair)
-                        hint-fn $ Fn
+                        fn-type $ Fn
                           Result
                             List $ Tuple String CirruNode
                             , String
@@ -3707,7 +3728,7 @@
                     (:ok kept)
                       let
                           with-added $ &map:fold-kv added kept $ fn (acc name file)
-                            hint-fn $ Fn
+                            fn-type $ Fn
                               List $ Tuple String CirruNode
                               , String schema/FileEntry $ ->
                                 List $ Tuple String CirruNode
@@ -3719,7 +3740,7 @@
                           out-list $ foldl with-added
                             assert-type ([] |{}) (List CirruNode)
                             fn (acc pair)
-                              hint-fn $ Fn (List CirruNode) (Tuple String CirruNode)
+                              fn-type $ Fn (List CirruNode) (Tuple String CirruNode)
                                 -> $ List CirruNode
                               let[] (rk rv) pair $ append acc $ cirru-pair rk rv
                         Result :ok out-list
@@ -3731,7 +3752,7 @@
             let
                 replaced $ keys $ filter-map-kv files
                   fn (name file)
-                    hint-fn $ Fn String schema/FileEntry $ -> (MapEntryDecision String Bool)
+                    fn-type $ Fn String schema/FileEntry $ -> (MapEntryDecision String Bool)
                     match (get saved-files name)
                       (:none) (MapEntryDecision :drop)
                       (:some previous)
@@ -3743,14 +3764,14 @@
                   difference (keys saved-files) (keys files)
                   , replaced
                 added $ filter-map-kv files $ fn (name file)
-                  hint-fn $ Fn String schema/FileEntry $ -> (MapEntryDecision String schema/FileEntry)
+                  fn-type $ Fn String schema/FileEntry $ -> (MapEntryDecision String schema/FileEntry)
                   if
                     or (contains? replaced name)
                       not $ contains? saved-files name
                     MapEntryDecision :keep name file
                     MapEntryDecision :drop
                 changed $ filter-map-kv files $ fn (name file)
-                  hint-fn $ Fn String schema/FileEntry $ -> (MapEntryDecision String schema/FilePatch)
+                  fn-type $ Fn String schema/FileEntry $ -> (MapEntryDecision String schema/FilePatch)
                   if (contains? replaced name) (MapEntryDecision :drop)
                     match (get saved-files name)
                       (:none) (MapEntryDecision :drop)
@@ -3764,10 +3785,10 @@
                               prev-defs $ :defs previous
                               removed-defs $ difference (keys prev-defs) (keys cur-defs)
                               added-defs $ filter-map-kv cur-defs $ fn (def-name entry)
-                                hint-fn $ Fn String schema/CodeEntry $ -> (MapEntryDecision String schema/CodeEntry)
+                                fn-type $ Fn String schema/CodeEntry $ -> (MapEntryDecision String schema/CodeEntry)
                                 if (contains? prev-defs def-name) (MapEntryDecision :drop) (MapEntryDecision :keep def-name entry)
                               changed-defs $ filter-map-kv cur-defs $ fn (def-name entry)
-                                hint-fn $ Fn String schema/CodeEntry $ -> (MapEntryDecision String schema/CodeEntry)
+                                fn-type $ Fn String schema/CodeEntry $ -> (MapEntryDecision String schema/CodeEntry)
                                 match (get prev-defs def-name)
                                   (:none) (MapEntryDecision :drop)
                                   (:some prev-entry)
@@ -3870,7 +3891,7 @@
                 code-pair $ cirru-pair |:code $ cirru-pair |quote (:code entry)
                 base $ assert-type ([] head1 head2 doc-pair code-pair) (List CirruNode)
               &map:fold-kv (:extra entry) base $ fn (acc k v)
-                hint-fn $ Fn (List CirruNode) String CirruNode $ -> (List CirruNode)
+                fn-type $ Fn (List CirruNode) String CirruNode $ -> (List CirruNode)
                 append acc $ cirru-pair k v
           :examples $ []
           :schema $ quote $ Fn schema/CodeEntry (-> CirruNode)
@@ -3879,7 +3900,7 @@
             &map:fold-kv defs
               assert-type ([] |{}) (List CirruNode)
               fn (acc name entry)
-                hint-fn $ Fn (List CirruNode) String schema/CodeEntry $ -> (List CirruNode)
+                fn-type $ Fn (List CirruNode) String schema/CodeEntry $ -> (List CirruNode)
                 append acc $ cirru-pair (cirru-str-token name) (encode-code-entry entry)
           :examples $ []
           :schema $ quote $ Fn (Map String schema/CodeEntry) (-> CirruNode)
@@ -3892,7 +3913,7 @@
                 defs-pair $ cirru-pair |:defs $ encode-code-map (:defs file)
                 base $ assert-type ([] head1 head2 ns-pair defs-pair) (List CirruNode)
               &map:fold-kv (:extra file) base $ fn (acc k v)
-                hint-fn $ Fn (List CirruNode) String CirruNode $ -> (List CirruNode)
+                fn-type $ Fn (List CirruNode) String CirruNode $ -> (List CirruNode)
                 append acc $ cirru-pair k v
           :examples $ []
           :schema $ quote $ Fn schema/FileEntry (-> CirruNode)
@@ -3901,7 +3922,7 @@
             &map:fold-kv files
               assert-type ([] |{}) (List CirruNode)
               fn (acc name file)
-                hint-fn $ Fn (List CirruNode) String schema/FileEntry $ -> (List CirruNode)
+                fn-type $ Fn (List CirruNode) String schema/FileEntry $ -> (List CirruNode)
                 append acc $ cirru-pair (cirru-str-token name) (encode-file-entry file)
           :examples $ []
           :schema $ quote $ Fn (Map String schema/FileEntry) (-> CirruNode)
@@ -3926,7 +3947,7 @@
                 changed-node $ &map:fold-kv (:changed patch)
                   assert-type ([] |{}) (List CirruNode)
                   fn (acc name fp)
-                    hint-fn $ Fn (List CirruNode) String schema/FilePatch $ -> (List CirruNode)
+                    fn-type $ Fn (List CirruNode) String schema/FilePatch $ -> (List CirruNode)
                     append acc $ cirru-pair (cirru-str-token name) (encode-file-patch fp)
                 p1 $ cirru-pair |:removed $ encode-set-strings (:removed patch)
                 p2 $ cirru-pair |:added $ encode-file-map (:added patch)
@@ -3939,7 +3960,7 @@
             foldl (.to-list items)
               assert-type ([] |#{}) (List CirruNode)
               fn (acc s)
-                hint-fn $ Fn (List CirruNode) String $ -> (List CirruNode)
+                fn-type $ Fn (List CirruNode) String $ -> (List CirruNode)
                 append acc $ cirru-str-token s
           :examples $ []
           :schema $ quote $ Fn (Set String) (-> CirruNode)
@@ -3994,7 +4015,7 @@
                       assert-type ([])
                         List $ Tuple String CirruNode
                       fn (acc pair)
-                        hint-fn $ Fn
+                        fn-type $ Fn
                           List $ Tuple String CirruNode
                           Tuple String CirruNode
                           -> $ List $ Tuple String CirruNode
@@ -4015,11 +4036,11 @@
                     existing-names $ foldl pairs
                       assert-type (#{}) (Set String)
                       fn (acc pair)
-                        hint-fn $ Fn (Set String) (Tuple String CirruNode)
+                        fn-type $ Fn (Set String) (Tuple String CirruNode)
                           -> $ Set String
                         let[] (raw-k _v) pair $ include acc $ decode-cirru-str raw-k
                     with-added $ &map:fold-kv added kept $ fn (acc name entry)
-                      hint-fn $ Fn
+                      fn-type $ Fn
                         List $ Tuple String CirruNode
                         , String schema/CodeEntry $ ->
                           List $ Tuple String CirruNode
@@ -4032,7 +4053,7 @@
                     out-list $ foldl with-added
                       assert-type ([] |{}) (List CirruNode)
                       fn (acc pair)
-                        hint-fn $ Fn (List CirruNode) (Tuple String CirruNode)
+                        fn-type $ Fn (List CirruNode) (Tuple String CirruNode)
                           -> $ List CirruNode
                         let[] (rk rv) pair $ append acc $ cirru-pair rk rv
                   Result :ok out-list
@@ -4048,7 +4069,7 @@
                     init $ schema/CodeEntry :doc | :code ([]) :extra $ {}
                   foldl pairs (Result :ok init)
                     fn (acc pair)
-                      hint-fn $ Fn (Result schema/CodeEntry String) (Tuple String CirruNode)
+                      fn-type $ Fn (Result schema/CodeEntry String) (Tuple String CirruNode)
                         -> $ Result schema/CodeEntry String
                       match acc
                         (:err msg) (Result :err msg)
@@ -4092,7 +4113,7 @@
                 foldl pairs
                   Result :ok $ assert-type ({}) (Map String schema/CodeEntry)
                   fn (acc pair)
-                    hint-fn $ Fn
+                    fn-type $ Fn
                       Result (Map String schema/CodeEntry) String
                       Tuple String CirruNode
                       -> $ Result (Map String schema/CodeEntry) String
@@ -4116,7 +4137,7 @@
                     init $ schema/FileEntry :ns empty-ns :defs ({}) :extra $ {}
                   foldl pairs (Result :ok init)
                     fn (acc pair)
-                      hint-fn $ Fn (Result schema/FileEntry String) (Tuple String CirruNode)
+                      fn-type $ Fn (Result schema/FileEntry String) (Tuple String CirruNode)
                         -> $ Result schema/FileEntry String
                       match acc
                         (:err msg) (Result :err msg)
@@ -4143,7 +4164,7 @@
                 foldl pairs
                   Result :ok $ assert-type ({}) (Map String schema/FileEntry)
                   fn (acc pair)
-                    hint-fn $ Fn
+                    fn-type $ Fn
                       Result (Map String schema/FileEntry) String
                       Tuple String CirruNode
                       -> $ Result (Map String schema/FileEntry) String
@@ -4166,7 +4187,7 @@
                     init $ schema/FilePatch :ns None :removed-defs (#{}) :added-defs ({}) :changed-defs $ {}
                   foldl pairs (Result :ok init)
                     fn (acc pair)
-                      hint-fn $ Fn (Result schema/FilePatch String) (Tuple String CirruNode)
+                      fn-type $ Fn (Result schema/FilePatch String) (Tuple String CirruNode)
                         -> $ Result schema/FilePatch String
                       match acc
                         (:err msg) (Result :err msg)
@@ -4198,7 +4219,7 @@
               Result :ok $ assert-type ([])
                 List $ Tuple String CirruNode
               fn (acc item)
-                hint-fn $ Fn
+                fn-type $ Fn
                   Result
                     List $ Tuple String CirruNode
                     , String
@@ -4263,7 +4284,7 @@
                             init $ schema/SnapshotPatch :removed (#{}) :added ({}) :changed $ {}
                           foldl pairs (Result :ok init)
                             fn (acc pair)
-                              hint-fn $ Fn (Result schema/SnapshotPatch String) (Tuple String CirruNode)
+                              fn-type $ Fn (Result schema/SnapshotPatch String) (Tuple String CirruNode)
                                 -> $ Result schema/SnapshotPatch String
                               match acc
                                 (:err msg) (Result :err msg)
@@ -4284,7 +4305,7 @@
                                             parsed $ foldl cpairs
                                               Result :ok $ assert-type ({}) (Map String schema/FilePatch)
                                               fn (cacc cpair)
-                                                hint-fn $ Fn
+                                                fn-type $ Fn
                                                   Result (Map String schema/FilePatch) String
                                                   Tuple String CirruNode
                                                   -> $ Result (Map String schema/FilePatch) String
@@ -4320,7 +4341,7 @@
                           foldl (rest xs)
                             Result :ok $ assert-type (#{}) (Set String)
                             fn (acc item)
-                              hint-fn $ Fn
+                              fn-type $ Fn
                                 Result (Set String) String
                                 , CirruNode $ ->
                                   Result (Set String) String
@@ -4349,7 +4370,7 @@
                             init $ schema/SnapshotData :package | :files ({}) :extra $ {}
                           foldl pairs (Result :ok init)
                             fn (acc pair)
-                              hint-fn $ Fn (Result schema/SnapshotData String) (Tuple String CirruNode)
+                              fn-type $ Fn (Result schema/SnapshotData String) (Tuple String CirruNode)
                                 -> $ Result schema/SnapshotData String
                               match acc
                                 (:err msg) (Result :err msg)
@@ -4652,11 +4673,10 @@
             -> $ List CirruNode
         'inline $ %{} 'CodeEntry (:doc |)
           :code $ quote $ defmacro inline (path)
-            read-file $ str |data/ path
+            quasiquote $ include-text ~ $ str |data/ path
           :examples $ []
           :schema $ quote $ Macro (Expr String)
             -> $ Expr String
-            :capabilities :fs-read
         'map-field $ %{} 'CodeEntry
           :doc "|Read an optional Map field and preserve the value type."
           :code $ quote $ defn map-field (data key) (get data key)
@@ -4927,7 +4947,7 @@
                 foldl xs
                   assert-type ([]) (List Number)
                   fn (acc item)
-                    hint-fn $ Fn (List Number) respo.schema/StateValue $ -> (List Number)
+                    fn-type $ Fn (List Number) respo.schema/StateValue $ -> (List Number)
                     match item
                       (Number n) (append acc n)
                       _ acc
