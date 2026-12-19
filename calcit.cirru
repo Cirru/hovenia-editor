@@ -3579,9 +3579,9 @@
           :examples $ []
           :schema $ quote $ Fn (-> Number) (:features :js-ffi)
         'rand-point $ %{} 'CodeEntry (:doc |)
-          :code $ quote $ defn rand-point (n & xs)
+          :code $ quote $ defn rand-point (n m)
             let
-                m0 $ .unwrap-or (first xs) n
+                m0 $ .unwrap-or m n
               []
                 -
                   round $ * 0.2 n
@@ -3590,7 +3590,7 @@
                   round $ * 0.2 m0
                   floor $ * (random) m0
           :examples $ []
-          :schema $ quote $ Fn Number (& Number)
+          :schema $ quote $ Fn Number (Option Number)
             -> $ List Number
             :features :js-ffi
         'rough-size $ %{} 'CodeEntry (:doc |)
@@ -4673,11 +4673,10 @@
             -> $ List CirruNode
         'inline $ %{} 'CodeEntry (:doc |)
           :code $ quote $ defmacro inline (path)
-            read-file $ str |data/ path
+            quasiquote $ include-text ~ $ str |data/ path
           :examples $ []
           :schema $ quote $ Macro (Expr String)
             -> $ Expr String
-            :capabilities :fs-read
         'map-field $ %{} 'CodeEntry
           :doc "|Read an optional Map field and preserve the value type."
           :code $ quote $ defn map-field (data key) (get data key)
