@@ -12,15 +12,15 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@calcit/procs@npm:0.67.1":
-  version: 0.67.1
-  resolution: "@calcit/procs@npm:0.67.1"
+"@calcit/procs@npm:0.69.7":
+  version: 0.69.7
+  resolution: "@calcit/procs@npm:0.69.7"
   dependencies:
     "@calcit/finger-vec": "npm:0.1.1"
     "@calcit/ternary-tree": "npm:0.0.26"
     "@cirru/parser.ts": "npm:0.0.10"
     "@cirru/writer.ts": "npm:^0.1.9"
-  checksum: 10c0/7e8b83fcda7b129358f6f29e4c6435d6f949bac48aa10f7a9a0368a88ee27c986af45fdf03c31c813dd525320e1936319d4c3f7367962e80b4b4ab0aa3471e92
+  checksum: 10c0/23ba27987b49bf74c698ce2e3cf3403443eecc4f14b15ad431abdf6c58be9d65d2b3d3ceda69c030764029358fd1552aa2d1f31d77b55f71ebef442dd85924f1
   languageName: node
   linkType: hard
 
@@ -946,7 +946,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "hovernia-editor@workspace:."
   dependencies:
-    "@calcit/procs": "npm:0.67.1"
+    "@calcit/procs": "npm:0.69.7"
     "@quamolit/phlox-utils": "npm:^0.0.2"
     "@quamolit/touch-control": "npm:^0.0.13"
     bottom-tip: "npm:^0.1.5"
