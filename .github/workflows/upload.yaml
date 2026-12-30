@@ -19,12 +19,12 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
     - name: Check out repository
-      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      uses: actions/checkout@v7.0.1
       with:
         persist-credentials: false
 
     - name: Set up Node.js
-      uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+      uses: actions/setup-node@v7.2.0
       with:
         node-version: 24
         package-manager-cache: false
@@ -36,7 +36,7 @@ jobs:
         yarn --version
 
     - name: Set up Calcit and Caps
-      uses: calcit-lang/setup-calcit@aab12ef8046e89eeb59e1b1d78b3b84c5fde903d # v1.5.2
+      uses: calcit-lang/setup-calcit@v1.7.0
       with:
         tools: calcit,caps
         caps-version: "0.1.2"
@@ -130,7 +130,7 @@ jobs:
     - name: Upload and verify static assets on COS
       if: steps.cos-credentials.outputs.available == 'true'
       timeout-minutes: 10
-      uses: worktools/cos-upload-action@8c4f3d09a4478b0d4c8698ffb94759b41831cba8 # v1.3.0
+      uses: worktools/cos-upload-action@v1.3.0
       with:
         source-dir: dist
         part-size: '1'
@@ -144,7 +144,7 @@ jobs:
     - name: Deploy web assets
       if: github.event_name == 'push' && github.ref == 'refs/heads/main'
       id: deploy
-      uses: Pendect/action-rsyncer@8e05ffa5c93e5d9c9b167796b26044d2c616b2b9 # v2.0.0
+      uses: Pendect/action-rsyncer@v2.0.0
       env:
         DEPLOY_KEY: ${{ secrets.rsync_private_key }}
       with:
